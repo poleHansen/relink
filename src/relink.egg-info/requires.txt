@@ -1,0 +1,8 @@
+alembic==1.18.4
+mcp==2.0.0
+psycopg[binary]==3.3.3
+pydantic-settings==2.13.1
+sqlalchemy==2.0.48
+
+[dev]
+pytest==9.1.1
