@@ -263,7 +263,7 @@ Expected: The test passes and the lockfile is generated.
 - Create: `migrations/versions/0001_initial_schema.py`
 - Create: `tests/integration/test_database_schema.py`
 
-- [ ] **Step 1: Define the first tables**
+- [x] **Step 1: Define the first tables**
 
 Create only these tables:
 
@@ -313,11 +313,11 @@ relations:
 
 All user-owned data must have a `subject_id`. Every derived object must be able to point to a source.
 
-- [ ] **Step 2: Add full-text and vector support**
+- [x] **Step 2: Add full-text and vector support**
 
 Use PostgreSQL full-text search for exact terms and `pgvector` for semantic retrieval. Do not create a separate search service.
 
-- [ ] **Step 3: Create the migration**
+- [x] **Step 3: Create the migration**
 
 Run:
 
@@ -327,7 +327,7 @@ uv run alembic upgrade head
 
 Expected: All initial tables and indexes exist in a clean database.
 
-- [ ] **Step 4: Add the schema integration test**
+- [x] **Step 4: Add the schema integration test**
 
 The test must:
 
@@ -337,7 +337,7 @@ The test must:
 4. insert one relation;
 5. roll back or remove test data.
 
-- [ ] **Step 5: Verify migration repeatability**
+- [x] **Step 5: Verify migration repeatability**
 
 Run:
 
@@ -359,11 +359,15 @@ Expected: The schema can be recreated from zero.
 - Create: `src/relink/kernel/workflows.py`
 - Create: `src/relink/kernel/ports.py`
 - Create: `src/relink/kernel/services.py`
+- Modify: `src/relink/storage/repositories.py`
 - Create: `tests/unit/kernel/test_capture.py`
 - Create: `tests/unit/kernel/test_retrieval.py`
 - Create: `tests/unit/kernel/test_relations.py`
+- Create: `tests/unit/kernel/test_analysis.py`
+- Create: `tests/unit/kernel/test_workflows.py`
+- Create: `tests/test_kernel_storage.py`
 
-- [ ] **Step 1: Define ports**
+- [x] **Step 1: Define ports**
 
 The kernel must depend on interfaces for:
 
@@ -378,7 +382,7 @@ Clock
 
 The kernel must not import Hermes or any domain package.
 
-- [ ] **Step 2: Implement source-preserving capture**
+- [x] **Step 2: Implement source-preserving capture**
 
 `capture` must:
 
@@ -387,7 +391,7 @@ The kernel must not import Hermes or any domain package.
 3. return the object identifier;
 4. leave enrichment and embedding as explicit follow-up work.
 
-- [ ] **Step 3: Implement hybrid retrieval**
+- [x] **Step 3: Implement hybrid retrieval**
 
 Retrieval must combine:
 
@@ -400,11 +404,11 @@ relation expansion
 
 The first implementation may use weighted ranking in Python after two PostgreSQL queries. It must return source references with every result.
 
-- [ ] **Step 4: Implement relation creation**
+- [x] **Step 4: Implement relation creation**
 
 Relations must be directed, typed, confidence-scored, and optionally linked to evidence.
 
-- [ ] **Step 5: Implement analysis persistence**
+- [x] **Step 5: Implement analysis persistence**
 
 An analysis must store:
 
@@ -417,7 +421,7 @@ model_metadata
 created_at
 ```
 
-- [ ] **Step 6: Run kernel tests**
+- [x] **Step 6: Run kernel tests**
 
 Run:
 
@@ -427,17 +431,25 @@ uv run pytest tests/unit/kernel -q
 
 Expected: Capture, retrieval, relation, and analysis tests pass without Hermes.
 
+Verification completed:
+
+```text
+24 passed
+```
+
+The SQLAlchemy adapter now implements the same Kernel ports for PostgreSQL and
+the generic MCP tools call `CognitiveKernel` instead of issuing SQL directly.
+
 ## MCP Integration
 
 ### Task 6: Build the Initial Cognitive MCP Server
 
 **Files:**
-- Create: `src/relink/integrations/mcp_server.py`
-- Create: `src/relink/integrations/mcp_tools.py`
-- Create: `tests/contract/test_mcp_tools.py`
-- Create: `docs/operations/hermes-mcp.md`
+- Modify: `src/relink/mcp_server.py`
+- Create: `tests/unit/test_mcp_kernel_adapter.py`
+- Modify: `docs/operations/hermes-mcp.md`
 
-- [ ] **Step 1: Expose the first tools**
+- [x] **Step 1: Expose the first tools**
 
 Expose only:
 
@@ -449,8 +461,10 @@ cognitive_get
 ```
 
 Do not expose SQL, arbitrary database queries, or internal repository methods.
+The four generic tools delegate to `CognitiveKernel`; SQLAlchemy remains behind
+the storage adapter.
 
-- [ ] **Step 2: Define structured tool results**
+- [x] **Step 2: Define structured tool results**
 
 Every tool result must include:
 
@@ -464,7 +478,7 @@ next_actions
 
 Errors must be user-readable and must not expose database credentials or stack traces.
 
-- [ ] **Step 3: Support local stdio**
+- [x] **Step 3: Support local stdio**
 
 Run the server with stdio for local Hermes development.
 
@@ -476,7 +490,7 @@ Run the MCP SDK's development inspector against the server.
 
 Expected: Tool schemas validate and each tool can be called without Hermes.
 
-- [ ] **Step 5: Register the server in Hermes**
+- [x] **Step 5: Register the server in Hermes**
 
 Add one local server entry to Hermes `config.yaml` using the actual absolute command path and project working directory. Expose only the four initial tools.
 
@@ -504,7 +518,7 @@ Expected: Hermes calls the MCP tools, Relink persists data, and the final reply 
 - Create: `tests/unit/domains/test_ideas.py`
 - Create: `tests/integration/test_idea_flow.py`
 
-- [ ] **Step 1: Define idea types**
+- [x] **Step 1: Define idea types**
 
 Use the kernel object model for:
 
@@ -515,21 +529,21 @@ idea_analysis
 idea_evidence
 ```
 
-- [ ] **Step 2: Implement idea capture policy**
+- [x] **Step 2: Implement idea capture policy**
 
 The policy must preserve original text, create a concise summary, assign tags, and record uncertainty rather than inventing missing facts.
 
-- [ ] **Step 3: Implement evidence-backed feasibility analysis**
+- [x] **Step 3: Implement evidence-backed feasibility analysis**
 
 The workflow must:
 
 1. retrieve related internal objects;
 2. request external research through Hermes built-in web tools;
-3. save external findings as sources;
+3. accept external findings returned by Hermes and save them as sources;
 4. save an analysis linked to those sources;
 5. return concrete next actions.
 
-- [ ] **Step 4: Add the idea tools**
+- [x] **Step 4: Add the idea tools**
 
 Expose:
 
@@ -541,7 +555,7 @@ idea_related
 
 These tools must call the Idea Pack, not bypass it with direct SQL.
 
-- [ ] **Step 5: Run the vertical slice**
+- [x] **Step 5: Run the vertical slice**
 
 Run:
 
@@ -563,7 +577,7 @@ Expected: A stored idea can be recalled, related, analyzed, and traced to eviden
 - Create: `tests/unit/domains/test_health.py`
 - Create: `tests/integration/test_health_flow.py`
 
-- [ ] **Step 1: Define health objects**
+- [x] **Step 1: Define health objects**
 
 Use:
 
@@ -575,7 +589,7 @@ exercise_log
 health_analysis
 ```
 
-- [ ] **Step 2: Define required user profile inputs**
+- [x] **Step 2: Define required user profile inputs**
 
 Store explicit user-provided values for:
 
@@ -591,15 +605,15 @@ dietary_constraints
 
 Do not infer missing medical or personal data silently.
 
-- [ ] **Step 3: Implement daily logging**
+- [x] **Step 3: Implement daily logging**
 
 The workflow must accept natural-language chat messages, preserve the original message, and create structured logs with uncertainty where quantities are unknown.
 
-- [ ] **Step 4: Implement nutrition analysis**
+- [x] **Step 4: Implement nutrition analysis**
 
 Return estimates with assumptions and missing data. The output must distinguish calculation from medical advice and must not claim clinical diagnosis.
 
-- [ ] **Step 5: Add plan tools**
+- [x] **Step 5: Add plan tools**
 
 Expose:
 
@@ -610,7 +624,7 @@ health_log
 health_check
 ```
 
-- [ ] **Step 6: Run health tests**
+- [x] **Step 6: Run health tests**
 
 Run:
 

@@ -8,5 +8,9 @@ src/relink.egg-info/dependency_links.txt
 src/relink.egg-info/entry_points.txt
 src/relink.egg-info/requires.txt
 src/relink.egg-info/top_level.txt
+src/relink/kernel/__init__.py
+src/relink/kernel/models.py
+src/relink/kernel/services.py
 tests/test_capture.py
 tests/test_mcp_health.py
+tests/test_storage.py

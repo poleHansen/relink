@@ -13,6 +13,7 @@ Relink 当前通过 stdio 作为本地 MCP Server 运行。Hermes 直接启动�
 ```bash
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
+  --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
   --connect-timeout 20
 ```
 
@@ -23,25 +24,47 @@ hermes mcp list
 hermes mcp test relink-cognitive
 ```
 
-当前阶段只启用：
+当前启用：
 
 ```text
+service_health_check
+cognitive_capture
+cognitive_search
+cognitive_related
+cognitive_get
+idea_capture
+idea_feasibility
+idea_related
+goal_create
+goal_update
+health_log
 health_check
 ```
 
 ## 运行验证
 
-启动新的 Hermes 会话后执行：
+先确认 MCP Server 能连接 PostgreSQL，再启动新的 Hermes 会话执行：
 
 ```text
-Call the relink-cognitive health_check tool and report its result.
+记住：我想研究个人认知助手
+搜索我之前记录的相关想法
+读取刚才记录的完整内容
+分析这个想法的可行性，并先搜索外部资料
 ```
 
-预期结果：
+预期行为：
 
 ```text
-relink-cognitive: ok
+Hermes 调用 cognitive_capture 保存原文和来源；
+Hermes 调用 cognitive_search / cognitive_get 返回对象及来源。
+Hermes 先使用自己的 web_search 获取资料，再调用 idea_feasibility
+保存分析、证据来源和下一步行动。
+Hermes 可调用 goal_create 创建减脂等健康目标，调用 health_log
+保存当天饮食或运动记录，再调用 health_check 进行当天营养估算。
 ```
+
+`idea_feasibility` 不会递归调用 Hermes。外部搜索由 Hermes 完成，搜索结果作为
+`evidence` 参数传入 Relink 后持久化。
 
 ## 重要边界
 
@@ -64,5 +87,6 @@ hermes mcp remove relink-cognitive
 ```bash
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
+  --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
   --connect-timeout 20
 ```

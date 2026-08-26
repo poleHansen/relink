@@ -37,3 +37,83 @@ class ObjectDraft:
 class CaptureDraft:
     source: SourceDraft
     object: ObjectDraft
+
+
+@dataclass(frozen=True)
+class SourceRecord:
+    id: str
+    subject_id: str
+    source_type: str
+    external_id: str | None
+    uri: str | None
+    raw_content: str
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ObjectRecord:
+    id: str
+    subject_id: str
+    kind: str
+    namespace: str
+    content: str
+    source_id: str
+    metadata: dict[str, Any]
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    source: SourceRecord
+
+
+@dataclass(frozen=True)
+class RelationDraft:
+    subject_id: str
+    source_object_id: str
+    target_object_id: str
+    relation_type: str
+    confidence: float | None
+    evidence_object_id: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RelationRecord:
+    id: str
+    subject_id: str
+    source_object_id: str
+    target_object_id: str
+    relation_type: str
+    confidence: float | None
+    evidence_object_id: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class AnalysisDraft:
+    subject_id: str
+    subject_object_ids: tuple[str, ...]
+    question: str
+    answer: str
+    evidence_object_ids: tuple[str, ...]
+    model_metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class AnalysisRecord:
+    id: str
+    subject_id: str
+    subject_object_ids: tuple[str, ...]
+    question: str
+    answer: str
+    evidence_object_ids: tuple[str, ...]
+    model_metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class SearchCandidate:
+    object: ObjectRecord
+    score: float
+    reason: str

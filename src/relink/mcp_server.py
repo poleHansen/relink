@@ -1,8 +1,30 @@
 from __future__ import annotations
 
-from typing import TypedDict
+import os
+from collections.abc import Sequence
+from typing import Any, TypedDict
 
 from mcp.server.mcpserver import MCPServer
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from relink.kernel.models import ObjectRecord, SourceDraft, SourceRecord
+from relink.kernel.services import CognitiveKernel
+from relink.domains.health.tools import (
+    HealthResult,
+    create_health_goal,
+    health_check as run_health_check,
+    log_health,
+    update_health_goal,
+)
+from relink.domains.ideas.tools import (
+    IdeaResult,
+    analyze_idea_feasibility,
+    capture_idea,
+    related_ideas,
+)
+from relink.storage.db import create_engine
+from relink.storage.repositories import SqlAlchemyKernelRepository
 
 
 class HealthStatus(TypedDict):
@@ -10,11 +32,24 @@ class HealthStatus(TypedDict):
     service: str
 
 
+class CognitiveResult(TypedDict):
+    status: str
+    object_ids: list[str]
+    summary: str
+    sources: list[dict[str, Any]]
+    next_actions: list[str]
+
+
 server = MCPServer(
     name="relink-cognitive",
     version="0.1.0",
     description="Relink personal cognitive infrastructure.",
 )
+
+_engine: Engine | None = None
+_engine_url: str | None = None
+_kernel: CognitiveKernel | None = None
+_kernel_url: str | None = None
 
 
 def health_status() -> HealthStatus:
@@ -25,12 +60,381 @@ def health_status() -> HealthStatus:
 
 
 @server.tool(
-    name="health_check",
+    name="service_health_check",
     description="Check that the Relink Cognitive MCP Server is available.",
     structured_output=True,
 )
-def health_check() -> HealthStatus:
+def service_health_check() -> HealthStatus:
     return health_status()
+
+
+def _storage_engine() -> Engine:
+    global _engine, _engine_url
+
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required for cognitive tools")
+    if _engine is None or _engine_url != database_url:
+        _engine = create_engine(database_url)
+        _engine_url = database_url
+    return _engine
+
+
+def _cognitive_kernel() -> CognitiveKernel:
+    global _kernel, _kernel_url
+
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required for cognitive tools")
+    engine = _storage_engine()
+    if _kernel is None or _kernel_url != database_url:
+        repository = SqlAlchemyKernelRepository(engine)
+        _kernel = CognitiveKernel(
+            objects=repository,
+            search=repository,
+            relations=repository,
+            analyses=repository,
+        )
+        _kernel_url = database_url
+    return _kernel
+
+
+def _error_result(summary: str) -> CognitiveResult:
+    return {
+        "status": "error",
+        "object_ids": [],
+        "summary": summary,
+        "sources": [],
+        "next_actions": [],
+    }
+
+
+def _source_reference(
+    source: SourceRecord | SourceDraft,
+    object_id: str,
+) -> dict[str, Any]:
+    return {
+        "id": source.id,
+        "object_id": object_id,
+        "source_type": source.source_type,
+        "external_id": source.external_id,
+        "uri": source.uri,
+    }
+
+
+def _object_summary(object_row: ObjectRecord) -> str:
+    return f"[{object_row.kind}] {object_row.content}"
+
+
+def _result_from_objects(objects: Sequence[ObjectRecord]) -> CognitiveResult:
+    return {
+        "status": "ok",
+        "object_ids": [object_row.id for object_row in objects],
+        "summary": "\n".join(
+            _object_summary(object_row) for object_row in objects
+        ),
+        "sources": [
+            _source_reference(object_row.source, object_row.id)
+            for object_row in objects
+        ],
+        "next_actions": [],
+    }
+
+
+@server.tool(
+    name="cognitive_capture",
+    description="Save an original message as a source-linked cognitive object.",
+    structured_output=True,
+)
+def cognitive_capture(
+    subject_id: str,
+    content: str,
+    kind: str = "note",
+    namespace: str = "personal",
+    source_type: str = "message",
+    external_id: str | None = None,
+    uri: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> CognitiveResult:
+    try:
+        captured = _cognitive_kernel().capture(
+            subject_id=subject_id,
+            content=content,
+            kind=kind,
+            namespace=namespace,
+            source_type=source_type,
+            external_id=external_id,
+            uri=uri,
+            metadata=metadata,
+        )
+        return {
+            "status": "ok",
+            "object_ids": [captured.object.id],
+            "summary": captured.object.content,
+            "sources": [
+                _source_reference(captured.source, captured.object.id)
+            ],
+            "next_actions": [],
+        }
+    except ValueError as exc:
+        return _error_result(str(exc))
+    except (RuntimeError, SQLAlchemyError):
+        return _error_result("无法保存认知对象，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="cognitive_search",
+    description="Search stored cognitive objects by keyword and return their sources.",
+    structured_output=True,
+)
+def cognitive_search(
+    subject_id: str,
+    query: str = "",
+    namespace: str | None = None,
+    limit: int = 10,
+) -> CognitiveResult:
+    limit = max(1, min(limit, 50))
+    try:
+        results = _cognitive_kernel().search(
+            subject_id=subject_id,
+            query=query,
+            namespace=namespace,
+            limit=limit,
+        )
+        return _result_from_objects([result.object for result in results])
+    except (RuntimeError, SQLAlchemyError):
+        return _error_result("无法搜索认知对象，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="cognitive_related",
+    description="Find objects directly related to a stored cognitive object.",
+    structured_output=True,
+)
+def cognitive_related(
+    subject_id: str,
+    object_id: str,
+    limit: int = 10,
+) -> CognitiveResult:
+    limit = max(1, min(limit, 50))
+    try:
+        related = _cognitive_kernel().related(
+            subject_id=subject_id,
+            object_id=object_id,
+            limit=limit,
+        )
+        if not related:
+            return _error_result("没有找到相关对象。")
+        return _result_from_objects([object_row for _, object_row in related])
+    except (RuntimeError, SQLAlchemyError):
+        return _error_result("无法读取相关对象，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="cognitive_get",
+    description="Read one stored cognitive object and its original source.",
+    structured_output=True,
+)
+def cognitive_get(subject_id: str, object_id: str) -> CognitiveResult:
+    try:
+        object_row = _cognitive_kernel().get(
+            subject_id=subject_id,
+            object_id=object_id,
+        )
+        if object_row is None:
+            return _error_result("没有找到指定的认知对象。")
+        return _result_from_objects([object_row])
+    except (RuntimeError, SQLAlchemyError):
+        return _error_result("无法读取认知对象，请检查数据库配置和连接状态。")
+
+
+def _idea_error(summary: str) -> IdeaResult:
+    return {
+        "status": "error",
+        "object_ids": [],
+        "summary": summary,
+        "sources": [],
+        "next_actions": [],
+    }
+
+
+@server.tool(
+    name="idea_capture",
+    description="Capture an idea with a summary, tags, uncertainty, and optional links.",
+    structured_output=True,
+)
+def idea_capture(
+    subject_id: str,
+    content: str,
+    summary: str | None = None,
+    tags: list[str] | None = None,
+    uncertainty: str | None = None,
+    related_object_ids: list[str] | None = None,
+) -> IdeaResult:
+    try:
+        return capture_idea(
+            _storage_engine(),
+            subject_id=subject_id,
+            content=content,
+            summary=summary,
+            tags=tags,
+            uncertainty=uncertainty,
+            related_object_ids=related_object_ids,
+        )
+    except RuntimeError:
+        return _idea_error("无法保存想法，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="idea_feasibility",
+    description="Persist an evidence-backed feasibility analysis for an idea.",
+    structured_output=True,
+)
+def idea_feasibility(
+    subject_id: str,
+    idea_id: str,
+    question: str,
+    answer: str,
+    evidence: list[dict[str, Any]],
+    next_actions: list[str] | None = None,
+) -> IdeaResult:
+    try:
+        return analyze_idea_feasibility(
+            _storage_engine(),
+            subject_id=subject_id,
+            idea_id=idea_id,
+            question=question,
+            answer=answer,
+            evidence=evidence,
+            next_actions=next_actions,
+        )
+    except RuntimeError:
+        return _idea_error("无法保存可行性分析，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="idea_related",
+    description="Find ideas explicitly related to a stored idea.",
+    structured_output=True,
+)
+def idea_related(
+    subject_id: str,
+    object_id: str,
+    limit: int = 10,
+) -> IdeaResult:
+    try:
+        return related_ideas(
+            _storage_engine(),
+            subject_id=subject_id,
+            object_id=object_id,
+            limit=limit,
+        )
+    except RuntimeError:
+        return _idea_error("无法读取相关想法，请检查数据库配置和连接状态。")
+
+
+def _health_error(summary: str) -> HealthResult:
+    return {
+        "status": "error",
+        "object_ids": [],
+        "summary": summary,
+        "sources": [],
+        "next_actions": [],
+    }
+
+
+@server.tool(
+    name="goal_create",
+    description="Create a health goal with an explicit user profile.",
+    structured_output=True,
+)
+def goal_create(
+    subject_id: str,
+    title: str,
+    profile: dict[str, Any],
+    description: str | None = None,
+) -> HealthResult:
+    try:
+        return create_health_goal(
+            _storage_engine(),
+            subject_id=subject_id,
+            title=title,
+            profile=profile,
+            description=description,
+        )
+    except RuntimeError:
+        return _health_error("无法创建健康目标，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="goal_update",
+    description="Update the status or title of a health goal.",
+    structured_output=True,
+)
+def goal_update(
+    subject_id: str,
+    goal_id: str,
+    status: str | None = None,
+    title: str | None = None,
+) -> HealthResult:
+    try:
+        return update_health_goal(
+            _storage_engine(),
+            subject_id=subject_id,
+            goal_id=goal_id,
+            status=status,
+            title=title,
+        )
+    except RuntimeError:
+        return _health_error("无法更新健康目标，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="health_log",
+    description="Preserve a health, meal, or exercise log with explicit nutrition data.",
+    structured_output=True,
+)
+def health_log(
+    subject_id: str,
+    content: str,
+    log_type: str,
+    logged_at: str,
+    nutrition: dict[str, Any] | None = None,
+    uncertainty: str | None = None,
+) -> HealthResult:
+    try:
+        return log_health(
+            _storage_engine(),
+            subject_id=subject_id,
+            content=content,
+            log_type=log_type,
+            logged_at=logged_at,
+            nutrition=nutrition,
+            uncertainty=uncertainty,
+        )
+    except RuntimeError:
+        return _health_error("无法保存健康记录，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="health_check",
+    description="Estimate daily nutrition totals against an explicit health goal profile.",
+    structured_output=True,
+)
+def health_check_tool(
+    subject_id: str,
+    goal_id: str,
+    logged_at: str,
+) -> HealthResult:
+    try:
+        return run_health_check(
+            _storage_engine(),
+            subject_id=subject_id,
+            goal_id=goal_id,
+            logged_at=logged_at,
+        )
+    except RuntimeError:
+        return _health_error("无法分析健康记录，请检查数据库配置和连接状态。")
 
 
 def main() -> None:
