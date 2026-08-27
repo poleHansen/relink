@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -25,6 +25,7 @@ from relink.domains.ideas.tools import (
 )
 from relink.storage.db import create_engine
 from relink.storage.repositories import SqlAlchemyKernelRepository
+from relink.settings import Settings
 
 
 class HealthStatus(TypedDict):
@@ -38,6 +39,40 @@ class CognitiveResult(TypedDict):
     summary: str
     sources: list[dict[str, Any]]
     next_actions: list[str]
+
+
+class HealthProfileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    age: int = Field(gt=0, description="Age in years.")
+    sex: Literal["male", "female"] = Field(
+        description="Biological sex used by the calorie estimate."
+    )
+    height_cm: float = Field(gt=0, description="Height in centimeters.")
+    weight_kg: float = Field(gt=0, description="Weight in kilograms.")
+    activity_level: Literal["sedentary", "light", "moderate", "high"]
+    health_goal: str = Field(min_length=1)
+    dietary_constraints: list[str]
+
+
+class HealthNutritionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    calories: float | None = Field(default=None, ge=0)
+    protein_g: float | None = Field(default=None, ge=0)
+    carbs_g: float | None = Field(default=None, ge=0)
+    fat_g: float | None = Field(default=None, ge=0)
+
+
+class IdeaEvidenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1)
+    source_type: str = "web"
+    external_id: str | None = None
+    uri: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 server = MCPServer(
@@ -71,9 +106,10 @@ def service_health_check() -> HealthStatus:
 def _storage_engine() -> Engine:
     global _engine, _engine_url
 
-    database_url = os.getenv("DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("DATABASE_URL is required for cognitive tools")
+    try:
+        database_url = Settings().database_url
+    except ValidationError as exc:
+        raise RuntimeError("Relink configuration is incomplete") from exc
     if _engine is None or _engine_url != database_url:
         _engine = create_engine(database_url)
         _engine_url = database_url
@@ -83,9 +119,10 @@ def _storage_engine() -> Engine:
 def _cognitive_kernel() -> CognitiveKernel:
     global _kernel, _kernel_url
 
-    database_url = os.getenv("DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("DATABASE_URL is required for cognitive tools")
+    try:
+        database_url = Settings().database_url
+    except ValidationError as exc:
+        raise RuntimeError("Relink configuration is incomplete") from exc
     engine = _storage_engine()
     if _kernel is None or _kernel_url != database_url:
         repository = SqlAlchemyKernelRepository(engine)
@@ -295,7 +332,7 @@ def idea_feasibility(
     idea_id: str,
     question: str,
     answer: str,
-    evidence: list[dict[str, Any]],
+    evidence: list[IdeaEvidenceInput],
     next_actions: list[str] | None = None,
 ) -> IdeaResult:
     try:
@@ -305,7 +342,7 @@ def idea_feasibility(
             idea_id=idea_id,
             question=question,
             answer=answer,
-            evidence=evidence,
+            evidence=[item.model_dump() for item in evidence],
             next_actions=next_actions,
         )
     except RuntimeError:
@@ -351,7 +388,7 @@ def _health_error(summary: str) -> HealthResult:
 def goal_create(
     subject_id: str,
     title: str,
-    profile: dict[str, Any],
+    profile: HealthProfileInput,
     description: str | None = None,
 ) -> HealthResult:
     try:
@@ -359,7 +396,7 @@ def goal_create(
             _storage_engine(),
             subject_id=subject_id,
             title=title,
-            profile=profile,
+            profile=profile.model_dump(),
             description=description,
         )
     except RuntimeError:
@@ -399,7 +436,7 @@ def health_log(
     content: str,
     log_type: str,
     logged_at: str,
-    nutrition: dict[str, Any] | None = None,
+    nutrition: HealthNutritionInput | None = None,
     uncertainty: str | None = None,
 ) -> HealthResult:
     try:
@@ -409,7 +446,7 @@ def health_log(
             content=content,
             log_type=log_type,
             logged_at=logged_at,
-            nutrition=nutrition,
+            nutrition=nutrition.model_dump(exclude_none=True) if nutrition else None,
             uncertainty=uncertainty,
         )
     except RuntimeError:

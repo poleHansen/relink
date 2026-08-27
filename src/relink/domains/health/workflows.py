@@ -14,7 +14,7 @@ from relink.storage.repositories import (
     update_goal,
 )
 
-from .policy import build_health_log, build_health_profile
+from .policy import build_health_log, build_health_profile, normalize_nutrition
 
 
 _ACTIVITY_FACTORS = {
@@ -157,7 +157,10 @@ def persist_health_check(
         if row["metadata_json"].get("logged_at") != logged_at:
             continue
         log_ids.append(row["id"])
-        nutrition = row["metadata_json"].get("nutrition", {})
+        nutrition = normalize_nutrition(
+            row["metadata_json"].get("nutrition", {}),
+            reject_unknown=False,
+        )
         for key in totals:
             if nutrition.get(key) is not None:
                 totals[key] += float(nutrition[key])

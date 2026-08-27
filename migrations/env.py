@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from relink.settings import Settings
 from relink.storage.models import Base
 
 config = context.config
@@ -16,10 +16,8 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    url = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
-    if not url:
-        raise RuntimeError("DATABASE_URL is required to run migrations")
-    return url
+    settings = Settings()
+    return settings.database_url
 
 
 def run_migrations_offline() -> None:

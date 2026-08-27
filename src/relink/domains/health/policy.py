@@ -8,6 +8,8 @@ from relink.kernel.services import build_capture
 
 _LOG_TYPES = {"health_log", "meal_log", "exercise_log"}
 _ACTIVITY_LEVELS = {"sedentary", "light", "moderate", "high"}
+_NUTRITION_FIELDS = {"calories", "protein_g", "carbs_g", "fat_g"}
+_NUTRITION_ALIASES = {"calories_kcal": "calories"}
 
 
 def build_health_profile(
@@ -61,15 +63,9 @@ def build_health_log(
     if not logged_at.strip():
         raise ValueError("logged_at must not be empty")
 
-    normalized_nutrition: dict[str, float] = {}
-    for key, value in (nutrition or {}).items():
-        number = float(value)
-        if number < 0:
-            raise ValueError("nutrition values must not be negative")
-        normalized_nutrition[key] = number
     metadata = {
         "logged_at": logged_at.strip(),
-        "nutrition": normalized_nutrition,
+        "nutrition": normalize_nutrition(nutrition),
         "uncertainty": (uncertainty or "").strip() or "quantities_not_provided",
     }
     return build_capture(
@@ -80,3 +76,24 @@ def build_health_log(
         source_type="message",
         metadata=metadata,
     )
+
+
+def normalize_nutrition(
+    nutrition: Mapping[str, Any] | None,
+    *,
+    reject_unknown: bool = True,
+) -> dict[str, float]:
+    normalized: dict[str, float] = {}
+    for key, value in (nutrition or {}).items():
+        canonical_key = _NUTRITION_ALIASES.get(key, key)
+        if canonical_key not in _NUTRITION_FIELDS:
+            if reject_unknown:
+                raise ValueError(f"unsupported nutrition field: {key}")
+            continue
+        if canonical_key in normalized:
+            raise ValueError(f"duplicate nutrition field: {canonical_key}")
+        number = float(value)
+        if number < 0:
+            raise ValueError("nutrition values must not be negative")
+        normalized[canonical_key] = number
+    return normalized

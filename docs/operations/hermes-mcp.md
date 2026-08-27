@@ -14,6 +14,8 @@ Relink 当前通过 stdio 作为本地 MCP Server 运行。Hermes 直接启动�
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
+  --env EMBEDDING_MODEL=<embedding-model> \
+  --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
   --connect-timeout 20
 ```
 
@@ -88,5 +90,7 @@ hermes mcp remove relink-cognitive
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
+  --env EMBEDDING_MODEL=<embedding-model> \
+  --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
   --connect-timeout 20
 ```
