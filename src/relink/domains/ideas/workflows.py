@@ -91,6 +91,18 @@ def persist_idea_feasibility(
     if idea is None or idea.kind != "idea":
         raise ValueError("idea not found")
 
+    related_object_ids = list(
+        dict.fromkeys(
+            object_row.id
+            for _, object_row in kernel.related(
+                subject_id=subject_id,
+                object_id=idea_id,
+                limit=10,
+            )
+            if object_row.kind == "idea" and object_row.id != idea_id
+        )
+    )
+
     evidence_refs: list[tuple[str, str, str, str | None]] = []
     evidence_object_ids: list[str] = []
     for item in evidence:
@@ -127,10 +139,11 @@ def persist_idea_feasibility(
         )
 
     metadata = dict(model_metadata or {})
+    metadata["related_object_ids"] = related_object_ids
     metadata["next_actions"] = list(next_actions or [])
     analysis = kernel.analyze(
         subject_id=subject_id,
-        subject_object_ids=[idea_id],
+        subject_object_ids=[idea_id, *related_object_ids],
         question=question.strip(),
         answer=answer.strip(),
         evidence_object_ids=evidence_object_ids,
