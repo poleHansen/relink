@@ -8,6 +8,8 @@ from relink.integrations.openai_embeddings import OpenAICompatibleEmbeddingProvi
 from relink.mcp_server import HealthNutritionInput, HealthProfileInput
 from relink.mcp_server import health_status, server
 from relink.settings import EmbeddingConfig
+from relink.kernel.models import TaskRecord
+from datetime import datetime, timezone
 
 
 def test_health_status_reports_relink_service():
@@ -34,7 +36,158 @@ def test_mcp_server_exposes_health_check_tool():
         "goal_update",
         "health_log",
         "health_check",
+        "task_create",
+        "task_list",
+        "task_update",
     ]
+
+
+def test_task_tools_expose_allowed_statuses():
+    tools = asyncio.run(server.list_tools())
+    create_tool = next(tool for tool in tools if tool.name == "task_create")
+    update_tool = next(tool for tool in tools if tool.name == "task_update")
+
+    allowed_statuses = [
+        "pending",
+        "in_progress",
+        "completed",
+        "cancelled",
+    ]
+    assert create_tool.input_schema["properties"]["status"]["enum"] == [
+        *allowed_statuses,
+    ]
+    assert update_tool.input_schema["properties"]["status"]["anyOf"][0]["enum"] == allowed_statuses
+
+
+def test_task_create_delegates_to_kernel(monkeypatch):
+    class FakeKernel:
+        def __init__(self):
+            self.kwargs = None
+
+        def create_task(self, **kwargs):
+            self.kwargs = kwargs
+            now = datetime.now(timezone.utc)
+            return TaskRecord(
+                id="task-1",
+                subject_id=kwargs["subject_id"],
+                goal_id=kwargs["goal_id"],
+                title=kwargs["title"].strip(),
+                description=kwargs["description"],
+                status=kwargs["status"],
+                due_at=kwargs["due_at"],
+                metadata=kwargs["metadata"],
+                created_at=now,
+                updated_at=now,
+            )
+
+    kernel = FakeKernel()
+    monkeypatch.setattr(mcp_server, "_cognitive_kernel", lambda: kernel)
+
+    result = mcp_server.task_create(
+        subject_id="default",
+        goal_id="goal-1",
+        title="记录晚餐",
+        description="补充蛋白质",
+        status="pending",
+    )
+
+    assert kernel.kwargs == {
+        "subject_id": "default",
+        "title": "记录晚餐",
+        "goal_id": "goal-1",
+        "description": "补充蛋白质",
+        "status": "pending",
+        "due_at": None,
+        "metadata": None,
+    }
+    assert result["status"] == "ok"
+    assert result["object_ids"] == ["task-1"]
+    assert result["sources"] == []
+    assert "记录晚餐" in result["summary"]
+
+
+def test_task_list_delegates_to_kernel(monkeypatch):
+    class FakeKernel:
+        def __init__(self):
+            self.kwargs = None
+
+        def list_tasks(self, **kwargs):
+            self.kwargs = kwargs
+            now = datetime.now(timezone.utc)
+            return [
+                TaskRecord(
+                    id="task-1",
+                    subject_id="default",
+                    goal_id="goal-1",
+                    title="记录晚餐",
+                    description=None,
+                    status="pending",
+                    due_at=None,
+                    metadata={},
+                    created_at=now,
+                    updated_at=now,
+                )
+            ]
+
+    kernel = FakeKernel()
+    monkeypatch.setattr(mcp_server, "_cognitive_kernel", lambda: kernel)
+
+    result = mcp_server.task_list(
+        subject_id="default",
+        goal_id="goal-1",
+        status="pending",
+        limit=5,
+    )
+
+    assert kernel.kwargs == {
+        "subject_id": "default",
+        "goal_id": "goal-1",
+        "status": "pending",
+        "limit": 5,
+    }
+    assert result["object_ids"] == ["task-1"]
+
+
+def test_task_update_delegates_to_kernel(monkeypatch):
+    class FakeKernel:
+        def __init__(self):
+            self.kwargs = None
+
+        def update_task(self, **kwargs):
+            self.kwargs = kwargs
+            now = datetime.now(timezone.utc)
+            return TaskRecord(
+                id="task-1",
+                subject_id="default",
+                goal_id="goal-1",
+                title="记录晚餐",
+                description=None,
+                status="completed",
+                due_at=None,
+                metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+
+    kernel = FakeKernel()
+    monkeypatch.setattr(mcp_server, "_cognitive_kernel", lambda: kernel)
+
+    result = mcp_server.task_update(
+        subject_id="default",
+        task_id="task-1",
+        status="completed",
+    )
+
+    assert kernel.kwargs == {
+        "subject_id": "default",
+        "task_id": "task-1",
+        "status": "completed",
+        "title": None,
+        "description": None,
+        "due_at": None,
+    }
+    assert result["object_ids"] == ["task-1"]
+    assert "status=completed" in result["summary"]
 
 
 def test_current_time_returns_local_time_with_offset(monkeypatch):

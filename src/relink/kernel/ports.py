@@ -14,6 +14,8 @@ from .models import (
     RelationRecord,
     SearchCandidate,
     SourceRecord,
+    TaskDraft,
+    TaskRecord,
 )
 
 
@@ -109,6 +111,33 @@ class GoalRepository(Protocol):
         ...
 
     def get_goal(self, subject_id: str, goal_id: str) -> GoalRecord | None:
+        ...
+
+
+class TaskRepository(Protocol):
+    def save_task(self, draft: TaskDraft) -> TaskRecord:
+        ...
+
+    def list_tasks(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str | None,
+        status: str | None,
+        limit: int,
+    ) -> Sequence[TaskRecord]:
+        ...
+
+    def update_task(
+        self,
+        *,
+        subject_id: str,
+        task_id: str,
+        status: str | None,
+        title: str | None,
+        description: str | None,
+        due_at: datetime | None,
+    ) -> TaskRecord | None:
         ...
 
 

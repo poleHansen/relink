@@ -125,3 +125,9 @@ Storage / Connectors
 - 不为了理论上的未来需求提前引入复杂的消息队列、图数据库或多套存储。
 - 新抽象必须消除真实重复，否则保持简单实现。
 
+## Git 操作
+
+- Codex 不自动执行 `git add`、`git commit`、`git merge`、`git push` 或创建 Pull Request。
+- Git 提交和分支集成由用户手动完成。
+- Codex 可以查看 Git 状态、差异和日志，并在完成修改后报告建议的提交内容。
+

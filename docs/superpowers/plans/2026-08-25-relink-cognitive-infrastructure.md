@@ -32,6 +32,8 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 - `DATABASE_URL` 已连接到本地 PostgreSQL 后，迁移、存储集成测试、MCP stdio 往返和 `python -m relink.cli db check` 均可验证。
 - 已实现 OpenAI-compatible embedding provider、`objects.embedding` 和 `embedding_model`；三项 `EMBEDDING_*` 配置齐全时执行语义检索并和关键词/关系候选合并，未配置时保持关键词检索。
 - Idea 和 Health Domain Pack 均只依赖 `CognitiveKernel`，不再直接调用 Storage；Health 目标使用 Kernel 通用 Goal，领域 profile 保留在 Health 元数据中。
+- Hermes MCP Inspector、Hermes 注册和真实聊天端到端闭环已完成验证。
+- Health Task 闭环已实现：通用 Kernel 支持任务创建、查询和状态更新，Hermes 可将健康分析建议显式转换为 Goal 关联任务。
 - Paper Pack、Cron/Proactive、Automatic Context、Production Deployment 均未开始。
 
 ## Required Pre-Deployment Components
@@ -488,19 +490,19 @@ Run the server with stdio for local Hermes development.
 
 Expected: Hermes launches the MCP process and discovers the four tools.
 
-- [ ] **Step 4: Test through the MCP inspector**
+- [x] **Step 4: Test through the MCP inspector**
 
 Run the MCP SDK's development inspector against the server.
 
 Expected: Tool schemas validate and each tool can be called without Hermes.
 
-- [ ] **Step 5: Register the server in Hermes**
+- [x] **Step 5: Register the server in Hermes**
 
 Add one local server entry to Hermes `config.yaml` using the actual absolute command path and project working directory. Expose only the four initial tools.
 
-Current status: registration command is documented, but Hermes local config is outside the repository and this audit did not verify the active Hermes installation.
+Current status: the active Hermes installation has been registered and verified successfully.
 
-- [ ] **Step 6: Verify the end-to-end loop**
+- [x] **Step 6: Verify the end-to-end loop**
 
 Use the chat channel to perform:
 
@@ -539,7 +541,7 @@ idea_evidence
 
 The policy must preserve original text, create a concise summary, assign tags, and record uncertainty rather than inventing missing facts.
 
-- [ ] **Step 3: Implement evidence-backed feasibility analysis**
+- [x] **Step 3: Implement evidence-backed feasibility analysis**
 
 The workflow must:
 
@@ -549,7 +551,7 @@ The workflow must:
 4. save an analysis linked to those sources;
 5. return concrete next actions.
 
-Current status: the tool accepts `answer`, supplied `evidence`, and `next_actions`, then persists them with relations. It does not retrieve related internal objects or request external research itself; Hermes must do external search before calling the tool.
+Current status: the tool accepts `answer`, supplied `evidence`, and `next_actions`, persists them with relations, and includes explicitly related Idea objects in the analysis context. Hermes performs external search before calling the tool.
 
 - [x] **Step 4: Add the idea tools**
 
@@ -563,7 +565,7 @@ idea_related
 
 These tools must call the Idea Pack, not bypass it with direct SQL.
 
-- [ ] **Step 5: Run the vertical slice**
+- [x] **Step 5: Run the vertical slice**
 
 Run:
 
@@ -573,11 +575,11 @@ uv run pytest tests/unit/domains/test_ideas.py tests/integration/test_idea_flow.
 
 Expected: A stored idea can be recalled, related, analyzed, and traced to evidence.
 
-Current status: tests exist, but PostgreSQL-backed integration tests were skipped without `DATABASE_URL` and failed in the current environment when forced with the example password.
+Current status: PostgreSQL-backed Idea tests and the Hermes Idea flow have been verified successfully.
 
 ## Health and Planning Pack
 
-### Task 8: Add Goals, Plans, and Daily Logs
+### Task 8: Add Goals, Plans, Daily Logs, and Tasks
 
 **Files:**
 - Create: `src/relink/domains/health/models.py`
@@ -636,7 +638,7 @@ health_log
 health_check
 ```
 
-- [ ] **Step 6: Run health tests**
+- [x] **Step 6: Run health tests**
 
 Run:
 
@@ -646,7 +648,16 @@ uv run pytest tests/unit/domains/test_health.py tests/integration/test_health_fl
 
 Expected: A goal can receive daily logs and produce a reproducible analysis.
 
-Current status: tests exist, but PostgreSQL-backed integration tests were skipped without `DATABASE_URL` and failed in the current environment when forced with the example password.
+Current status: PostgreSQL-backed Health tests and the Hermes Health flow have been verified successfully.
+
+### Task 8A: Add reusable Goal-linked task tools
+
+The Cognitive Kernel exposes generic task creation, listing, and updates through
+`task_create`, `task_list`, and `task_update`. Health recommendations remain
+`next_actions` until Hermes explicitly creates the selected tasks, preventing
+implicit duplicates when a health check is repeated.
+
+Current status: Task unit, PostgreSQL integration, runtime wiring, MCP delegation, MCP stdio round-trip, and the complete configured PostgreSQL test suite have been verified successfully (`73 passed`).
 
 ## Paper Pack
 

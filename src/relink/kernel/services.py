@@ -13,6 +13,9 @@ from .models import (
     GoalRecord,
     ObjectRecord,
     RelationRecord,
+    TASK_STATUSES,
+    TaskDraft,
+    TaskRecord,
 )
 from .objects import persist_capture
 from .ports import (
@@ -24,6 +27,7 @@ from .ports import (
     ObjectRepository,
     RelationRepository,
     SearchProvider,
+    TaskRepository,
 )
 from .relations import build_relation, persist_relation, related_objects
 from .retrieval import RetrievalResult, keyword_search, merge_candidates, SearchCandidate
@@ -49,6 +53,7 @@ class CognitiveKernel:
         relations: RelationRepository | None = None,
         analyses: AnalysisRepository | None = None,
         goals: GoalRepository | None = None,
+        tasks: TaskRepository | None = None,
         embeddings: EmbeddingProvider | None = None,
         clock: Clock | None = None,
     ) -> None:
@@ -57,6 +62,7 @@ class CognitiveKernel:
         self.relation_repository = relations
         self.analysis_repository = analyses
         self.goal_repository = goals
+        self.task_repository = tasks
         self.embedding_provider = embeddings
         self.clock = clock or SystemClock()
 
@@ -366,6 +372,102 @@ class CognitiveKernel:
         if self.goal_repository is None:
             raise RuntimeError("goal repository is not configured")
         return self.goal_repository.get_goal(subject_id, goal_id)
+
+    def create_task(
+        self,
+        *,
+        subject_id: str,
+        title: str,
+        goal_id: str | None = None,
+        description: str | None = None,
+        status: str = "pending",
+        due_at=None,
+        metadata: dict[str, Any] | None = None,
+    ) -> TaskRecord:
+        if self.task_repository is None:
+            raise RuntimeError("task repository is not configured")
+        if not subject_id.strip():
+            raise ValueError("subject_id must not be empty")
+        normalized_title = title.strip()
+        if not normalized_title:
+            raise ValueError("task title must not be empty")
+        if status not in TASK_STATUSES:
+            raise ValueError("task status is invalid")
+        if goal_id is not None:
+            if self.goal_repository is None:
+                raise RuntimeError("goal repository is not configured")
+            if self.goal_repository.get_goal(subject_id, goal_id) is None:
+                raise ValueError("goal not found")
+        if due_at is not None and due_at.utcoffset() is None:
+            raise ValueError("due_at must be timezone-aware")
+        draft = TaskDraft(
+            subject_id=subject_id,
+            goal_id=goal_id,
+            title=normalized_title,
+            description=description.strip() if description and description.strip() else None,
+            status=status,
+            due_at=due_at,
+            metadata=dict(metadata or {}),
+            created_at=self.clock.now(),
+        )
+        return self.task_repository.save_task(draft)
+
+    def list_tasks(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[TaskRecord]:
+        if self.task_repository is None:
+            raise RuntimeError("task repository is not configured")
+        if not subject_id.strip():
+            raise ValueError("subject_id must not be empty")
+        if status is not None and status not in TASK_STATUSES:
+            raise ValueError("task status is invalid")
+        return list(
+            self.task_repository.list_tasks(
+                subject_id=subject_id,
+                goal_id=goal_id,
+                status=status,
+                limit=max(1, min(limit, 200)),
+            )
+        )
+
+    def update_task(
+        self,
+        *,
+        subject_id: str,
+        task_id: str,
+        status: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        due_at=None,
+    ) -> TaskRecord:
+        if self.task_repository is None:
+            raise RuntimeError("task repository is not configured")
+        if not subject_id.strip() or not task_id.strip():
+            raise ValueError("subject_id and task_id must not be empty")
+        if status is None and title is None and description is None and due_at is None:
+            raise ValueError("task update must supply a field")
+        if status is not None and status not in TASK_STATUSES:
+            raise ValueError("task status is invalid")
+        if title is not None and not title.strip():
+            raise ValueError("task title must not be empty")
+        if due_at is not None and due_at.utcoffset() is None:
+            raise ValueError("due_at must be timezone-aware")
+        updated = self.task_repository.update_task(
+            subject_id=subject_id,
+            task_id=task_id,
+            status=status,
+            title=title.strip() if title is not None else None,
+            description=description.strip() if description is not None else None,
+            due_at=due_at,
+        )
+        if updated is None:
+            raise ValueError("task not found or no update was supplied")
+        return updated
 
 
 def build_capture(

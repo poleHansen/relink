@@ -20,10 +20,12 @@ from relink.kernel.models import (
     RelationDraft,
     RelationRecord,
     SourceRecord,
+    TaskDraft,
+    TaskRecord,
 )
 from relink.kernel.retrieval import SearchCandidate
 
-from .models import Analysis, CognitiveObject, Goal, Relation, Source, Subject
+from .models import Analysis, CognitiveObject, Goal, Relation, Source, Subject, Task
 
 
 def _ensure_subject(connection: Connection, subject_id: str) -> None:
@@ -164,6 +166,25 @@ def update_goal(
     return result.rowcount == 1
 
 
+def save_task(connection: Connection, draft: TaskDraft) -> str:
+    task_id = str(uuid4())
+    connection.execute(
+        insert(Task).values(
+            id=task_id,
+            subject_id=draft.subject_id,
+            goal_id=draft.goal_id,
+            title=draft.title,
+            description=draft.description,
+            status=draft.status,
+            due_at=draft.due_at,
+            metadata_json=dict(draft.metadata),
+            created_at=draft.created_at,
+            updated_at=draft.created_at,
+        )
+    )
+    return task_id
+
+
 def _source_record(source: Source) -> SourceRecord:
     return SourceRecord(
         id=source.id,
@@ -220,6 +241,21 @@ def _goal_record(goal: Goal) -> GoalRecord:
         metadata=dict(goal.metadata_json),
         created_at=goal.created_at,
         updated_at=goal.updated_at,
+    )
+
+
+def _task_record(task: Task) -> TaskRecord:
+    return TaskRecord(
+        id=task.id,
+        subject_id=task.subject_id,
+        goal_id=task.goal_id,
+        title=task.title,
+        description=task.description,
+        status=task.status,
+        due_at=task.due_at,
+        metadata=dict(task.metadata_json),
+        created_at=task.created_at,
+        updated_at=task.updated_at,
     )
 
 
@@ -610,3 +646,71 @@ class SqlAlchemyKernelRepository:
                 )
             )
             return None if goal is None else _goal_record(goal)
+
+    def save_task(self, draft: TaskDraft) -> TaskRecord:
+        with self._connection() as connection:
+            task_id = save_task(connection, draft)
+        task = self.get_task(draft.subject_id, task_id)
+        if task is None:
+            raise RuntimeError("saved task could not be loaded")
+        return task
+
+    def get_task(self, subject_id: str, task_id: str) -> TaskRecord | None:
+        with self._session() as session:
+            task = session.scalar(
+                select(Task).where(
+                    Task.id == task_id,
+                    Task.subject_id == subject_id,
+                )
+            )
+            return None if task is None else _task_record(task)
+
+    def list_tasks(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str | None,
+        status: str | None,
+        limit: int,
+    ) -> list[TaskRecord]:
+        with self._session() as session:
+            statement = select(Task).where(Task.subject_id == subject_id)
+            if goal_id is not None:
+                statement = statement.where(Task.goal_id == goal_id)
+            if status is not None:
+                statement = statement.where(Task.status == status)
+            tasks = session.scalars(
+                statement.order_by(Task.created_at.desc()).limit(limit)
+            ).all()
+        return [_task_record(task) for task in tasks]
+
+    def update_task(
+        self,
+        *,
+        subject_id: str,
+        task_id: str,
+        status: str | None,
+        title: str | None,
+        description: str | None,
+        due_at,
+    ) -> TaskRecord | None:
+        values: dict[str, Any] = {}
+        if status is not None:
+            values["status"] = status
+        if title is not None:
+            values["title"] = title
+        if description is not None:
+            values["description"] = description
+        if due_at is not None:
+            values["due_at"] = due_at
+        if not values:
+            return None
+        with self._connection() as connection:
+            result = connection.execute(
+                update(Task)
+                .where(Task.id == task_id, Task.subject_id == subject_id)
+                .values(**values)
+            )
+            if result.rowcount != 1:
+                return None
+        return self.get_task(subject_id, task_id)

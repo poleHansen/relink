@@ -11,7 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from relink.kernel.models import ObjectRecord, SourceDraft, SourceRecord
+from relink.kernel.models import (
+    ObjectRecord,
+    SourceDraft,
+    SourceRecord,
+    TaskRecord,
+)
 from relink.kernel.services import CognitiveKernel
 from relink.runtime import create_cognitive_kernel
 from relink.domains.health.tools import (
@@ -432,6 +437,29 @@ def _health_error(summary: str) -> HealthResult:
     }
 
 
+def _task_summary(task: TaskRecord) -> str:
+    parts = [f"[task] {task.title}", f"status={task.status}"]
+    if task.goal_id is not None:
+        parts.append(f"goal_id={task.goal_id}")
+    if task.due_at is not None:
+        parts.append(f"due_at={task.due_at.isoformat()}")
+    return " ".join(parts)
+
+
+def _task_result(tasks: Sequence[TaskRecord]) -> CognitiveResult:
+    return {
+        "status": "ok",
+        "object_ids": [task.id for task in tasks],
+        "summary": "\n".join(_task_summary(task) for task in tasks),
+        "sources": [],
+        "next_actions": [],
+    }
+
+
+def _task_error(summary: str) -> CognitiveResult:
+    return _error_result(summary)
+
+
 @server.tool(
     name="goal_create",
     description="Create a health goal with an explicit user profile.",
@@ -524,6 +552,93 @@ def health_check_tool(
         )
     except RuntimeError:
         return _health_error("无法分析健康记录，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="task_create",
+    description="Create a reusable task, optionally linked to a Goal.",
+    structured_output=True,
+)
+def task_create(
+    subject_id: str,
+    title: str,
+    goal_id: str | None = None,
+    description: str | None = None,
+    status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending",
+    due_at: datetime | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> CognitiveResult:
+    try:
+        task = _cognitive_kernel().create_task(
+            subject_id=subject_id,
+            title=title,
+            goal_id=goal_id,
+            description=description,
+            status=status,
+            due_at=due_at,
+            metadata=metadata,
+        )
+        return _task_result([task])
+    except ValueError as exc:
+        return _task_error(str(exc))
+    except (RuntimeError, SQLAlchemyError):
+        return _task_error("无法创建任务，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="task_list",
+    description="List tasks for a subject, optionally filtered by Goal or status.",
+    structured_output=True,
+)
+def task_list(
+    subject_id: str,
+    goal_id: str | None = None,
+    status: Literal["pending", "in_progress", "completed", "cancelled"] | None = None,
+    limit: int = 50,
+) -> CognitiveResult:
+    try:
+        tasks = _cognitive_kernel().list_tasks(
+            subject_id=subject_id,
+            goal_id=goal_id,
+            status=status,
+            limit=limit,
+        )
+        if not tasks:
+            return _task_error("没有找到任务。")
+        return _task_result(tasks)
+    except ValueError as exc:
+        return _task_error(str(exc))
+    except (RuntimeError, SQLAlchemyError):
+        return _task_error("无法读取任务，请检查数据库配置和连接状态。")
+
+
+@server.tool(
+    name="task_update",
+    description="Update a task title, description, status, or due time.",
+    structured_output=True,
+)
+def task_update(
+    subject_id: str,
+    task_id: str,
+    status: Literal["pending", "in_progress", "completed", "cancelled"] | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    due_at: datetime | None = None,
+) -> CognitiveResult:
+    try:
+        task = _cognitive_kernel().update_task(
+            subject_id=subject_id,
+            task_id=task_id,
+            status=status,
+            title=title,
+            description=description,
+            due_at=due_at,
+        )
+        return _task_result([task])
+    except ValueError as exc:
+        return _task_error(str(exc))
+    except (RuntimeError, SQLAlchemyError):
+        return _task_error("无法更新任务，请检查数据库配置和连接状态。")
 
 
 def main() -> None:

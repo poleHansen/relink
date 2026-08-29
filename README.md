@@ -10,7 +10,7 @@ Relink 通过 Cognitive Kernel、Domain Packs 和 Integration Adapters，为个�
 
 Relink 当前作为本地 MCP Server 被 Hermes 调用，不提供独立聊天 Web UI。
 
-当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、想法分析记录、健康目标和健康日志记录。论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
+当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、想法分析记录、健康目标、健康日志记录和 Goal 关联任务。论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
 
 使用前需要准备：
 
@@ -123,6 +123,10 @@ hermes mcp test relink-cognitive
 
 通过验证后，Hermes 就可以调用 Relink 的认知保存、搜索、想法分析、目标和健康记录等工具。
 
+健康任务流程由 Hermes 显式串联：先调用 `health_check` 获取 `next_actions`，再调用
+`task_create` 创建关联健康目标的任务，最后使用 `task_update` 更新状态或使用
+`task_list` 查询任务。`health_check` 不会自动创建任务，因此重复检查不会隐式产生重复任务。
+
 未使用 embedding 时，移除上面三项 `EMBEDDING_*` 环境变量即可。
 
 注意：Hermes MCP Inspector 和真实聊天端到端流程需要在本机 Hermes 环境中单独验证，不能只用单元测试代替。
@@ -142,3 +146,6 @@ hermes mcp test relink-cognitive
 - `goal_update`
 - `health_log`
 - `health_check`
+- `task_create`
+- `task_list`
+- `task_update`

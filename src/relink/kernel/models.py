@@ -134,6 +134,35 @@ class GoalRecord:
     updated_at: datetime
 
 
+TASK_STATUSES = ("pending", "in_progress", "completed", "cancelled")
+
+
+@dataclass(frozen=True)
+class TaskDraft:
+    subject_id: str
+    goal_id: str | None
+    title: str
+    description: str | None
+    status: str
+    due_at: datetime | None
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class TaskRecord:
+    id: str
+    subject_id: str
+    goal_id: str | None
+    title: str
+    description: str | None
+    status: str
+    due_at: datetime | None
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
 @dataclass(frozen=True)
 class SearchCandidate:
     object: ObjectRecord

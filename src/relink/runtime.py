@@ -20,6 +20,7 @@ def create_cognitive_kernel(
         relations=repository,
         analyses=repository,
         goals=repository,
+        tasks=repository,
         embeddings=(
             None
             if embedding_config is None
