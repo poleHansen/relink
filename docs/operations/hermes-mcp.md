@@ -16,6 +16,7 @@ hermes mcp add relink-cognitive \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
   --env EMBEDDING_MODEL=<embedding-model> \
   --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
+  --env RELINK_TIMEZONE=Asia/Shanghai \
   --connect-timeout 20
 ```
 
@@ -30,6 +31,7 @@ hermes mcp test relink-cognitive
 
 ```text
 service_health_check
+current_time
 cognitive_capture
 cognitive_search
 cognitive_related
@@ -63,10 +65,18 @@ Hermes 先使用自己的 web_search 获取资料，再调用 idea_feasibility
 保存分析、证据来源和下一步行动。
 Hermes 可调用 goal_create 创建减脂等健康目标，调用 health_log
 保存当天饮食或运动记录，再调用 health_check 进行当天营养估算。
+当用户需要精确到时分秒的当前时间时，Hermes 调用 current_time。
 ```
 
 `idea_feasibility` 不会递归调用 Hermes。外部搜索由 Hermes 完成，搜索结果作为
 `evidence` 参数传入 Relink 后持久化。
+
+## 时间上下文
+
+Hermes 的 System Prompt 负责注入当前日期，例如 `当前日期：2026-08-27`。
+Relink 只提供按需查询精确时间的 `current_time` 工具，避免把秒级变化的时间放进
+每轮提示词。`current_time` 使用 `RELINK_TIMEZONE`，未配置时默认为
+`Asia/Shanghai`。
 
 ## 重要边界
 
@@ -92,5 +102,6 @@ hermes mcp add relink-cognitive \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
   --env EMBEDDING_MODEL=<embedding-model> \
   --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
+  --env RELINK_TIMEZONE=Asia/Shanghai \
   --connect-timeout 20
 ```

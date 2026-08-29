@@ -3,6 +3,9 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+DEFAULT_RELINK_TIMEZONE = "Asia/Shanghai"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -18,3 +21,4 @@ class Settings(BaseSettings):
     embedding_model: str
     relink_data_dir: Path
     relink_env: str = "development"
+    relink_timezone: str = DEFAULT_RELINK_TIMEZONE

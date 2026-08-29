@@ -19,6 +19,7 @@ def test_mcp_server_exposes_health_check_tool():
 
     assert [tool.name for tool in tools] == [
         "service_health_check",
+        "current_time",
         "cognitive_capture",
         "cognitive_search",
         "cognitive_related",
@@ -31,6 +32,30 @@ def test_mcp_server_exposes_health_check_tool():
         "health_log",
         "health_check",
     ]
+
+
+def test_current_time_returns_local_time_with_offset(monkeypatch):
+    monkeypatch.setenv("RELINK_TIMEZONE", "Asia/Shanghai")
+
+    from relink.mcp_server import current_time
+
+    result = current_time()
+
+    assert result["timezone"] == "Asia/Shanghai"
+    assert result["utc_offset"] == "+08:00"
+    assert result["date"] in result["iso"]
+    assert result["time"] in result["iso"]
+    assert len(result["time"]) == 8
+
+
+def test_current_time_uses_default_timezone(monkeypatch):
+    monkeypatch.delenv("RELINK_TIMEZONE", raising=False)
+
+    from relink.mcp_server import current_time
+
+    result = current_time()
+
+    assert result["timezone"] == "Asia/Shanghai"
 
 
 def test_goal_create_exposes_explicit_profile_schema():

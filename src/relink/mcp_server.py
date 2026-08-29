@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
+import os
 from typing import Any, Literal, TypedDict
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -25,12 +28,20 @@ from relink.domains.ideas.tools import (
 )
 from relink.storage.db import create_engine
 from relink.storage.repositories import SqlAlchemyKernelRepository
-from relink.settings import Settings
+from relink.settings import DEFAULT_RELINK_TIMEZONE, Settings
 
 
 class HealthStatus(TypedDict):
     status: str
     service: str
+
+
+class CurrentTimeResult(TypedDict):
+    iso: str
+    date: str
+    time: str
+    timezone: str
+    utc_offset: str
 
 
 class CognitiveResult(TypedDict):
@@ -94,6 +105,21 @@ def health_status() -> HealthStatus:
     }
 
 
+def _configured_timezone_name() -> str:
+    return os.environ.get("RELINK_TIMEZONE") or DEFAULT_RELINK_TIMEZONE
+
+
+def _format_utc_offset(local_time: datetime) -> str:
+    offset = local_time.utcoffset()
+    if offset is None:
+        return "+00:00"
+    total_minutes = int(offset.total_seconds() // 60)
+    sign = "+" if total_minutes >= 0 else "-"
+    absolute_minutes = abs(total_minutes)
+    hours, minutes = divmod(absolute_minutes, 60)
+    return f"{sign}{hours:02d}:{minutes:02d}"
+
+
 @server.tool(
     name="service_health_check",
     description="Check that the Relink Cognitive MCP Server is available.",
@@ -101,6 +127,28 @@ def health_status() -> HealthStatus:
 )
 def service_health_check() -> HealthStatus:
     return health_status()
+
+
+@server.tool(
+    name="current_time",
+    description="Return the current exact time in Relink's configured timezone.",
+    structured_output=True,
+)
+def current_time() -> CurrentTimeResult:
+    timezone_name = _configured_timezone_name()
+    try:
+        timezone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise RuntimeError(f"Invalid RELINK_TIMEZONE: {timezone_name}") from exc
+
+    local_time = datetime.now(timezone).replace(microsecond=0)
+    return {
+        "iso": local_time.isoformat(),
+        "date": local_time.date().isoformat(),
+        "time": local_time.time().isoformat(),
+        "timezone": timezone_name,
+        "utc_offset": _format_utc_offset(local_time),
+    }
 
 
 def _storage_engine() -> Engine:
