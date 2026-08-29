@@ -7,6 +7,8 @@ from .models import (
     AnalysisDraft,
     AnalysisRecord,
     CaptureDraft,
+    GoalDraft,
+    GoalRecord,
     ObjectRecord,
     RelationDraft,
     RelationRecord,
@@ -20,6 +22,17 @@ class Clock(Protocol):
         ...
 
 
+class EmbeddingProviderError(RuntimeError):
+    """An embedding provider or persistence adapter failed."""
+
+
+class EmbeddingProvider(Protocol):
+    model: str
+
+    def embed(self, text: str) -> Sequence[float]:
+        ...
+
+
 class SourceRepository(Protocol):
     def get_source(self, subject_id: str, source_id: str) -> SourceRecord | None:
         ...
@@ -30,6 +43,36 @@ class ObjectRepository(Protocol):
         ...
 
     def get_object(self, subject_id: str, object_id: str) -> ObjectRecord | None:
+        ...
+
+    def save_embedding(
+        self,
+        *,
+        subject_id: str,
+        object_id: str,
+        model: str,
+        embedding: Sequence[float],
+    ) -> None:
+        ...
+
+    def list_objects(
+        self,
+        *,
+        subject_id: str,
+        namespace: str | None,
+        kinds: Sequence[str] | None,
+        status: str | None,
+        limit: int,
+    ) -> Sequence[ObjectRecord]:
+        ...
+
+    def list_objects_requiring_embedding(
+        self,
+        *,
+        model: str,
+        after_id: str | None,
+        limit: int,
+    ) -> Sequence[ObjectRecord]:
         ...
 
 
@@ -51,8 +94,21 @@ class AnalysisRepository(Protocol):
         ...
 
 
-class EmbeddingProvider(Protocol):
-    def embed(self, text: str) -> Sequence[float]:
+class GoalRepository(Protocol):
+    def save_goal(self, draft: GoalDraft) -> GoalRecord:
+        ...
+
+    def update_goal(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str,
+        status: str | None,
+        title: str | None,
+    ) -> GoalRecord | None:
+        ...
+
+    def get_goal(self, subject_id: str, goal_id: str) -> GoalRecord | None:
         ...
 
 
@@ -74,6 +130,7 @@ class SearchProvider(Protocol):
         *,
         subject_id: str,
         embedding: Sequence[float],
+        model: str,
         namespace: str | None,
         kind: str | None,
         status: str | None,

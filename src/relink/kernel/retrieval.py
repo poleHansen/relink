@@ -1,12 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Sequence
 
 from .models import ObjectRecord, SearchCandidate
-from .ports import EmbeddingProvider, SearchProvider
-
-
-from dataclasses import dataclass
+from .ports import SearchProvider
 
 
 @dataclass(frozen=True)
@@ -17,15 +15,15 @@ class RetrievalResult:
 
 
 def merge_candidates(
-    keyword: Sequence[SearchCandidate],
-    semantic: Sequence[SearchCandidate],
+    primary: Sequence[SearchCandidate],
+    related: Sequence[SearchCandidate] = (),
     *,
     limit: int,
 ) -> list[RetrievalResult]:
     merged: dict[str, tuple[ObjectRecord, float, set[str]]] = {}
     for candidate, weight in [
-        *((item, 0.6) for item in keyword),
-        *((item, 0.4) for item in semantic),
+        *((item, 1.0) for item in primary),
+        *((item, 0.4) for item in related),
     ]:
         previous = merged.get(candidate.object.id)
         score = candidate.score * weight
@@ -58,9 +56,8 @@ def merge_candidates(
     return results[:limit]
 
 
-def hybrid_search(
+def keyword_search(
     provider: SearchProvider,
-    embedding_provider: EmbeddingProvider | None,
     *,
     subject_id: str,
     query: str,
@@ -77,14 +74,4 @@ def hybrid_search(
         status=status,
         limit=limit,
     )
-    semantic: Sequence[SearchCandidate] = ()
-    if embedding_provider is not None and query.strip():
-        semantic = provider.semantic(
-            subject_id=subject_id,
-            embedding=embedding_provider.embed(query),
-            namespace=namespace,
-            kind=kind,
-            status=status,
-            limit=limit,
-        )
-    return merge_candidates(keyword, semantic, limit=limit)
+    return merge_candidates(keyword, limit=limit)

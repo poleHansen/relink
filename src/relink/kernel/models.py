@@ -64,6 +64,7 @@ class ObjectRecord:
     created_at: datetime
     updated_at: datetime
     source: SourceRecord
+    embedding_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,35 @@ class AnalysisRecord:
 
 
 @dataclass(frozen=True)
+class GoalDraft:
+    subject_id: str
+    title: str
+    description: str | None
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class GoalRecord:
+    id: str
+    subject_id: str
+    title: str
+    description: str | None
+    status: str
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
 class SearchCandidate:
     object: ObjectRecord
     score: float
     reason: str
+
+
+@dataclass(frozen=True)
+class EmbeddingBackfillResult:
+    attempted: int
+    updated: int
+    failed: int

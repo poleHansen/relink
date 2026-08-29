@@ -14,8 +14,9 @@ Relink 当前通过 stdio 作为本地 MCP Server 运行。Hermes 直接启动�
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
-  --env EMBEDDING_MODEL=<embedding-model> \
-  --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
+  --env EMBEDDING_BASE_URL="$EMBEDDING_BASE_URL" \
+  --env EMBEDDING_API_KEY="$EMBEDDING_API_KEY" \
+  --env EMBEDDING_MODEL="$EMBEDDING_MODEL" \
   --env RELINK_TIMEZONE=Asia/Shanghai \
   --connect-timeout 20
 ```
@@ -71,6 +72,10 @@ Hermes 可调用 goal_create 创建减脂等健康目标，调用 health_log
 `idea_feasibility` 不会递归调用 Hermes。外部搜索由 Hermes 完成，搜索结果作为
 `evidence` 参数传入 Relink 后持久化。
 
+只有 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY` 和 `EMBEDDING_MODEL` 同时存在时，
+Relink 才会向 OpenAI-compatible embedding endpoint 发送请求。三项都不配置时，
+`cognitive_search` 继续执行关键词检索；不要在仓库或聊天记录中保存 API Key。
+
 ## 时间上下文
 
 Hermes 的 System Prompt 负责注入当前日期，例如 `当前日期：2026-08-27`。
@@ -100,8 +105,9 @@ hermes mcp remove relink-cognitive
 hermes mcp add relink-cognitive \
   --command /mnt/d/code/relink/.venv/bin/relink-mcp \
   --env DATABASE_URL=postgresql+psycopg://relink:<password>@127.0.0.1:5432/relink \
-  --env EMBEDDING_MODEL=<embedding-model> \
-  --env RELINK_DATA_DIR=/mnt/d/code/relink/data \
+  --env EMBEDDING_BASE_URL="$EMBEDDING_BASE_URL" \
+  --env EMBEDDING_API_KEY="$EMBEDDING_API_KEY" \
+  --env EMBEDDING_MODEL="$EMBEDDING_MODEL" \
   --env RELINK_TIMEZONE=Asia/Shanghai \
   --connect-timeout 20
 ```

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from alembic import op
 import sqlalchemy as sa
-from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 revision = "0001_initial_schema"
@@ -18,8 +17,6 @@ def jsonb_default() -> sa.TextClause:
 
 
 def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
-
     op.create_table(
         "subjects",
         sa.Column("id", sa.String(length=128), primary_key=True),
@@ -85,7 +82,6 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("'active'"),
         ),
-        sa.Column("embedding", Vector(), nullable=True),
         sa.Column(
             "search_vector",
             postgresql.TSVECTOR(),

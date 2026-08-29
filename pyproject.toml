@@ -22,6 +22,7 @@ dev = [
 ]
 
 [project.scripts]
+relink = "relink.cli:main"
 relink-mcp = "relink.mcp_server:main"
 
 [tool.setuptools.packages.find]

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
-from sqlalchemy.engine import Engine
-from sqlalchemy.exc import SQLAlchemyError
+from relink.kernel.services import CognitiveKernel
 
 from .workflows import (
     persist_health_check,
@@ -32,7 +31,7 @@ def _error(summary: str) -> HealthResult:
 
 
 def create_health_goal(
-    engine: Engine,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     title: str,
@@ -40,14 +39,13 @@ def create_health_goal(
     description: str | None = None,
 ) -> HealthResult:
     try:
-        with engine.begin() as connection:
-            goal_id = persist_health_goal(
-                connection,
-                subject_id=subject_id,
-                title=title,
-                profile=profile,
-                description=description,
-            )
+        goal_id = persist_health_goal(
+            kernel,
+            subject_id=subject_id,
+            title=title,
+            profile=profile,
+            description=description,
+        )
         return {
             "status": "ok",
             "object_ids": [goal_id],
@@ -57,12 +55,12 @@ def create_health_goal(
         }
     except ValueError as exc:
         return _error(str(exc))
-    except SQLAlchemyError:
+    except RuntimeError:
         return _error("无法创建健康目标，请检查数据库连接状态。")
 
 
 def update_health_goal(
-    engine: Engine,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     goal_id: str,
@@ -70,14 +68,13 @@ def update_health_goal(
     title: str | None = None,
 ) -> HealthResult:
     try:
-        with engine.begin() as connection:
-            persist_health_goal_update(
-                connection,
-                subject_id=subject_id,
-                goal_id=goal_id,
-                status=status,
-                title=title,
-            )
+        persist_health_goal_update(
+            kernel,
+            subject_id=subject_id,
+            goal_id=goal_id,
+            status=status,
+            title=title,
+        )
         return {
             "status": "ok",
             "object_ids": [goal_id],
@@ -87,12 +84,12 @@ def update_health_goal(
         }
     except ValueError as exc:
         return _error(str(exc))
-    except SQLAlchemyError:
+    except RuntimeError:
         return _error("无法更新健康目标，请检查数据库连接状态。")
 
 
 def log_health(
-    engine: Engine,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     content: str,
@@ -102,16 +99,15 @@ def log_health(
     uncertainty: str | None = None,
 ) -> HealthResult:
     try:
-        with engine.begin() as connection:
-            object_id, source_id, source_type = persist_health_log(
-                connection,
-                subject_id=subject_id,
-                content=content,
-                log_type=log_type,
-                logged_at=logged_at,
-                nutrition=nutrition,
-                uncertainty=uncertainty,
-            )
+        object_id, source_id, source_type = persist_health_log(
+            kernel,
+            subject_id=subject_id,
+            content=content,
+            log_type=log_type,
+            logged_at=logged_at,
+            nutrition=nutrition,
+            uncertainty=uncertainty,
+        )
         return {
             "status": "ok",
             "object_ids": [object_id],
@@ -128,25 +124,24 @@ def log_health(
         }
     except ValueError as exc:
         return _error(str(exc))
-    except SQLAlchemyError:
+    except RuntimeError:
         return _error("无法保存健康记录，请检查数据库连接状态。")
 
 
 def health_check(
-    engine: Engine,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     goal_id: str,
     logged_at: str,
 ) -> HealthResult:
     try:
-        with engine.begin() as connection:
-            analysis_id, summary, sources, next_actions = persist_health_check(
-                connection,
-                subject_id=subject_id,
-                goal_id=goal_id,
-                logged_at=logged_at,
-            )
+        analysis_id, summary, sources, next_actions = persist_health_check(
+            kernel,
+            subject_id=subject_id,
+            goal_id=goal_id,
+            logged_at=logged_at,
+        )
         return {
             "status": "ok",
             "object_ids": [analysis_id],
@@ -164,5 +159,5 @@ def health_check(
         }
     except ValueError as exc:
         return _error(str(exc))
-    except SQLAlchemyError:
+    except RuntimeError:
         return _error("无法分析健康记录，请检查数据库连接状态。")

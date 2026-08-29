@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build Relink as a Hermes-connected personal cognitive backend that first completes idea capture, semantic recall, relation discovery, and evidence-backed analysis, then adds domain packs for health, papers, and proactive workflows.
+**Goal:** Build Relink as a Hermes-connected personal cognitive backend that first completes idea capture, keyword and optional semantic recall, relation discovery, and evidence-backed analysis, then adds domain packs for health, papers, and proactive workflows.
 
 **Architecture:** Hermes remains responsible for channels, sessions, model execution, built-in tools, and cron delivery. Relink is one MCP server at first, backed by a Cognitive Kernel and domain packs. The kernel owns generic objects, retrieval, provenance, workflows, and actions; domain packs own domain rules; adapters only translate external systems.
 
@@ -23,6 +23,17 @@ The full product is split into independent vertical slices:
 
 Each slice must be usable and testable before the next slice starts. No Redis, Qdrant, Neo4j, Kafka, MinIO, or separate search engine is required for the first slice.
 
+## Current Audit Status
+
+2026-08-29 对当前仓库重新核对后，本计划的勾选状态以真实代码和可验证结果为准：
+
+- 默认开发环境是 WSL/Linux，项目路径为 `/mnt/d/code/relink`，虚拟环境入口为 `.venv/bin/python` 和 `.venv/bin/relink-mcp`。
+- 当前开发与验证均以 WSL/Linux 为准；安装后命令入口为 `.venv/bin/relink`、`.venv/bin/relink-mcp` 和 `.venv/bin/alembic`。
+- `DATABASE_URL` 已连接到本地 PostgreSQL 后，迁移、存储集成测试、MCP stdio 往返和 `python -m relink.cli db check` 均可验证。
+- 已实现 OpenAI-compatible embedding provider、`objects.embedding` 和 `embedding_model`；三项 `EMBEDDING_*` 配置齐全时执行语义检索并和关键词/关系候选合并，未配置时保持关键词检索。
+- Idea 和 Health Domain Pack 均只依赖 `CognitiveKernel`，不再直接调用 Storage；Health 目标使用 Kernel 通用 Goal，领域 profile 保留在 Health 元数据中。
+- Paper Pack、Cron/Proactive、Automatic Context、Production Deployment 均未开始。
+
 ## Required Pre-Deployment Components
 
 ### Required
@@ -33,8 +44,6 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 - MCP support enabled in Hermes
 - Python 3.11 and `uv`
 - Docker Desktop for local PostgreSQL
-- PostgreSQL with the `vector` extension
-- One embedding provider or OpenAI-compatible embedding endpoint
 - Git
 
 ### Optional at the Start
@@ -129,7 +138,7 @@ Expected: The capabilities that Relink will reuse are working before custom code
 
 - [ ] **Step 1: Define the local PostgreSQL service**
 
-Use the official `pgvector/pgvector` PostgreSQL image with a named volume. The first database is named `relink`.
+Use the official pgvector PostgreSQL image with a named volume. The first database is named `relink`.
 
 Required environment variables:
 
@@ -161,15 +170,9 @@ docker compose ps
 
 Expected: The PostgreSQL container is healthy.
 
-- [ ] **Step 4: Enable pgvector**
+- [x] **Step 4: Enable pgvector for configured semantic retrieval**
 
-Run:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-Expected: The extension is available in the `relink` database.
+The migration enables the `vector` extension. Semantic retrieval is used only when `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, and `EMBEDDING_MODEL` are all configured.
 
 - [ ] **Step 5: Verify the connection**
 
@@ -179,7 +182,7 @@ Run the project's database health command after it exists:
 uv run relink db check
 ```
 
-Expected: The command prints the database version and confirms that the `vector` extension is installed.
+Expected: The command prints the database version and confirms that all required tables exist.
 
 ## Repository and Runtime
 
@@ -222,18 +225,18 @@ The MCP SDK major version must be selected after testing against the installed H
 
 - [ ] **Step 3: Define settings**
 
-The settings object must read:
+The settings object reads:
 
 ```text
 DATABASE_URL
 EMBEDDING_BASE_URL
 EMBEDDING_API_KEY
 EMBEDDING_MODEL
-RELINK_DATA_DIR
 RELINK_ENV
+RELINK_TIMEZONE
 ```
 
-The settings object must fail at startup when `DATABASE_URL`, `EMBEDDING_MODEL`, or `RELINK_DATA_DIR` is absent.
+The settings object must fail at startup when `DATABASE_URL` is absent or only part of the embedding configuration group is present.
 
 - [ ] **Step 4: Add the settings test**
 
@@ -290,6 +293,7 @@ objects:
   metadata_json
   status
   embedding
+  embedding_model
   created_at
   updated_at
 
@@ -315,7 +319,7 @@ All user-owned data must have a `subject_id`. Every derived object must be able 
 
 - [x] **Step 2: Add full-text and vector support**
 
-Use PostgreSQL full-text search for exact terms and `pgvector` for semantic retrieval. Do not create a separate search service.
+Use PostgreSQL full-text search for keyword retrieval and pgvector for semantic retrieval. The vector write path and MCP provider wiring are present; the provider remains optional so an unconfigured deployment stays keyword-only.
 
 - [x] **Step 3: Create the migration**
 
@@ -332,7 +336,7 @@ Expected: All initial tables and indexes exist in a clean database.
 The test must:
 
 1. connect to the configured database;
-2. confirm the `vector` extension;
+2. confirm the keyword and vector retrieval schema;
 3. insert one source and one object;
 4. insert one relation;
 5. roll back or remove test data.
@@ -389,7 +393,7 @@ The kernel must not import Hermes or any domain package.
 1. create a source;
 2. create an object referencing that source;
 3. return the object identifier;
-4. leave enrichment and embedding as explicit follow-up work.
+4. enrich with an embedding after source and object persistence when the provider is configured.
 
 - [x] **Step 3: Implement hybrid retrieval**
 
@@ -402,7 +406,7 @@ metadata filters
 relation expansion
 ```
 
-The first implementation may use weighted ranking in Python after two PostgreSQL queries. It must return source references with every result.
+The implementation uses PostgreSQL full-text search, optional vector similarity, and optional relation expansion, with weighted ranking in Python. It returns source references with every result and falls back to keyword results if the provider fails.
 
 - [x] **Step 4: Implement relation creation**
 
@@ -490,9 +494,11 @@ Run the MCP SDK's development inspector against the server.
 
 Expected: Tool schemas validate and each tool can be called without Hermes.
 
-- [x] **Step 5: Register the server in Hermes**
+- [ ] **Step 5: Register the server in Hermes**
 
 Add one local server entry to Hermes `config.yaml` using the actual absolute command path and project working directory. Expose only the four initial tools.
+
+Current status: registration command is documented, but Hermes local config is outside the repository and this audit did not verify the active Hermes installation.
 
 - [ ] **Step 6: Verify the end-to-end loop**
 
@@ -533,7 +539,7 @@ idea_evidence
 
 The policy must preserve original text, create a concise summary, assign tags, and record uncertainty rather than inventing missing facts.
 
-- [x] **Step 3: Implement evidence-backed feasibility analysis**
+- [ ] **Step 3: Implement evidence-backed feasibility analysis**
 
 The workflow must:
 
@@ -542,6 +548,8 @@ The workflow must:
 3. accept external findings returned by Hermes and save them as sources;
 4. save an analysis linked to those sources;
 5. return concrete next actions.
+
+Current status: the tool accepts `answer`, supplied `evidence`, and `next_actions`, then persists them with relations. It does not retrieve related internal objects or request external research itself; Hermes must do external search before calling the tool.
 
 - [x] **Step 4: Add the idea tools**
 
@@ -555,7 +563,7 @@ idea_related
 
 These tools must call the Idea Pack, not bypass it with direct SQL.
 
-- [x] **Step 5: Run the vertical slice**
+- [ ] **Step 5: Run the vertical slice**
 
 Run:
 
@@ -564,6 +572,8 @@ uv run pytest tests/unit/domains/test_ideas.py tests/integration/test_idea_flow.
 ```
 
 Expected: A stored idea can be recalled, related, analyzed, and traced to evidence.
+
+Current status: tests exist, but PostgreSQL-backed integration tests were skipped without `DATABASE_URL` and failed in the current environment when forced with the example password.
 
 ## Health and Planning Pack
 
@@ -577,7 +587,7 @@ Expected: A stored idea can be recalled, related, analyzed, and traced to eviden
 - Create: `tests/unit/domains/test_health.py`
 - Create: `tests/integration/test_health_flow.py`
 
-- [x] **Step 1: Define health objects**
+- [ ] **Step 1: Define health objects**
 
 Use:
 
@@ -588,6 +598,8 @@ meal_log
 exercise_log
 health_analysis
 ```
+
+Current status: `meal_log`, `exercise_log`, and `health_log` are stored as cognitive objects. Health goals are stored directly in the `goals` table, not as `objects.kind = health_goal`; `health_analysis` is stored in `analyses`, not as a source-linked cognitive object.
 
 - [x] **Step 2: Define required user profile inputs**
 
@@ -624,7 +636,7 @@ health_log
 health_check
 ```
 
-- [x] **Step 6: Run health tests**
+- [ ] **Step 6: Run health tests**
 
 Run:
 
@@ -633,6 +645,8 @@ uv run pytest tests/unit/domains/test_health.py tests/integration/test_health_fl
 ```
 
 Expected: A goal can receive daily logs and produce a reproducible analysis.
+
+Current status: tests exist, but PostgreSQL-backed integration tests were skipped without `DATABASE_URL` and failed in the current environment when forced with the example password.
 
 ## Paper Pack
 

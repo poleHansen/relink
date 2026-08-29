@@ -87,7 +87,7 @@ Cognitive Kernel 是 Relink 最稳定的部分，负责提供跨领域通用能�
 
 - 保存原始对象和结构化对象
 - 对象状态和生命周期管理
-- 关键词、语义和混合检索
+- 关键词、语义和混合检索；语义检索仅在 OpenAI-compatible embedding provider 完整配置时启用
 - 对象关系管理
 - 来源和证据追踪
 - 上下文构建

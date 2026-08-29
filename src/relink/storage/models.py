@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -70,11 +70,12 @@ class CognitiveObject(Base):
     status: Mapped[str] = mapped_column(
         String(32), default="active", nullable=False
     )
-    embedding: Mapped[list[float] | None] = mapped_column(Vector())
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed("to_tsvector('simple', content)", persisted=True),
     )
+    embedding: Mapped[list[float] | None] = mapped_column(VECTOR)
+    embedding_model: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -87,6 +88,7 @@ class CognitiveObject(Base):
         Index("ix_objects_kind", "kind"),
         Index("ix_objects_namespace", "namespace"),
         Index("ix_objects_search_vector", "search_vector", postgresql_using="gin"),
+        Index("ix_objects_embedding_model", "embedding_model"),
     )
 
 
@@ -198,4 +200,3 @@ class Action(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
-

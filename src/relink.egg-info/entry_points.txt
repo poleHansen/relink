@@ -1,2 +1,3 @@
 [console_scripts]
+relink = relink.cli:main
 relink-mcp = relink.mcp_server:main

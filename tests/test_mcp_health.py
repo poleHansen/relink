@@ -3,8 +3,11 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
+import relink.mcp_server as mcp_server
+from relink.integrations.openai_embeddings import OpenAICompatibleEmbeddingProvider
 from relink.mcp_server import HealthNutritionInput, HealthProfileInput
 from relink.mcp_server import health_status, server
+from relink.settings import EmbeddingConfig
 
 
 def test_health_status_reports_relink_service():
@@ -112,6 +115,42 @@ def test_health_log_exposes_explicit_nutrition_schema():
         "carbs_g",
         "fat_g",
     }
+
+
+def test_mcp_kernel_uses_configured_embedding_provider(monkeypatch):
+    class SettingsWithEmbeddings:
+        database_url = "postgresql+psycopg://relink:password@localhost:5432/relink"
+        embedding_config = EmbeddingConfig(
+            base_url="https://embedding.example/v1",
+            api_key="test-key",
+            model="test-model",
+        )
+
+    monkeypatch.setattr(mcp_server, "_kernel", None)
+    monkeypatch.setattr(mcp_server, "_kernel_url", None)
+    monkeypatch.setattr(mcp_server, "Settings", SettingsWithEmbeddings)
+    monkeypatch.setattr(mcp_server, "_storage_engine", lambda: object())
+
+    kernel = mcp_server._cognitive_kernel()
+
+    assert isinstance(
+        kernel.embedding_provider,
+        OpenAICompatibleEmbeddingProvider,
+    )
+    assert kernel.embedding_provider.model == "test-model"
+
+
+def test_mcp_kernel_omits_embedding_provider_without_configuration(monkeypatch):
+    class KeywordOnlySettings:
+        database_url = "postgresql+psycopg://relink:password@localhost:5432/relink"
+        embedding_config = None
+
+    monkeypatch.setattr(mcp_server, "_kernel", None)
+    monkeypatch.setattr(mcp_server, "_kernel_url", None)
+    monkeypatch.setattr(mcp_server, "Settings", KeywordOnlySettings)
+    monkeypatch.setattr(mcp_server, "_storage_engine", lambda: object())
+
+    assert mcp_server._cognitive_kernel().embedding_provider is None
 
 
 def test_health_nutrition_input_rejects_unknown_fields():

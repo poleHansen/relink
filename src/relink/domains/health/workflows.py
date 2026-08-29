@@ -3,16 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.engine import Connection
-
-from relink.storage.models import CognitiveObject, Goal, Source
-from relink.storage.repositories import (
-    save_analysis,
-    save_capture,
-    save_goal,
-    update_goal,
-)
+from relink.kernel.services import CognitiveKernel
 
 from .policy import build_health_log, build_health_profile, normalize_nutrition
 
@@ -26,7 +17,7 @@ _ACTIVITY_FACTORS = {
 
 
 def persist_health_goal(
-    connection: Connection,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     title: str,
@@ -34,35 +25,36 @@ def persist_health_goal(
     description: str | None = None,
 ) -> str:
     normalized_profile = build_health_profile(**dict(profile))
-    return save_goal(
-        connection,
+    goal = kernel.create_goal(
         subject_id=subject_id,
-        title=title.strip(),
+        title=title,
         description=description,
-        profile=normalized_profile,
+        metadata={"domain": "health", "profile": normalized_profile},
     )
+    return goal.id
 
 
 def persist_health_goal_update(
-    connection: Connection,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     goal_id: str,
     status: str | None = None,
     title: str | None = None,
 ) -> None:
-    if not update_goal(
-        connection,
-        subject_id=subject_id,
-        goal_id=goal_id,
-        status=status,
-        title=title,
-    ):
-        raise ValueError("health goal not found or no update was supplied")
+    try:
+        kernel.update_goal(
+            subject_id=subject_id,
+            goal_id=goal_id,
+            status=status,
+            title=title,
+        )
+    except ValueError as exc:
+        raise ValueError("health goal not found or no update was supplied") from exc
 
 
 def persist_health_log(
-    connection: Connection,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     content: str,
@@ -71,7 +63,7 @@ def persist_health_log(
     nutrition: Mapping[str, Any] | None = None,
     uncertainty: str | None = None,
 ) -> tuple[str, str, str]:
-    captured = build_health_log(
+    draft = build_health_log(
         subject_id=subject_id,
         content=content,
         log_type=log_type,
@@ -79,12 +71,15 @@ def persist_health_log(
         nutrition=nutrition,
         uncertainty=uncertainty,
     )
-    save_capture(connection, captured)
-    return (
-        captured.object.id,
-        captured.source.id,
-        captured.source.source_type,
+    captured = kernel.capture(
+        subject_id=subject_id,
+        content=draft.object.content,
+        kind=draft.object.kind,
+        namespace=draft.object.namespace,
+        source_type=draft.source.source_type,
+        metadata=draft.object.metadata,
     )
+    return captured.object.id, captured.source.id, captured.source.source_type
 
 
 def _nutrition_targets(profile: Mapping[str, Any]) -> tuple[dict[str, float], list[str]]:
@@ -112,39 +107,24 @@ def _nutrition_targets(profile: Mapping[str, Any]) -> tuple[dict[str, float], li
 
 
 def persist_health_check(
-    connection: Connection,
+    kernel: CognitiveKernel,
     *,
     subject_id: str,
     goal_id: str,
     logged_at: str,
 ) -> tuple[str, dict[str, Any], list[tuple[str, str, str, str | None]], list[str]]:
-    goal = connection.execute(
-        select(Goal.id, Goal.metadata_json).where(
-            Goal.id == goal_id,
-            Goal.subject_id == subject_id,
-        )
-    ).mappings().one_or_none()
-    if goal is None:
+    goal = kernel.get_goal(subject_id=subject_id, goal_id=goal_id)
+    if goal is None or goal.metadata.get("domain") != "health":
         raise ValueError("health goal not found")
-    profile = goal["metadata_json"]["profile"]
+    profile = goal.metadata["profile"]
     targets, assumptions = _nutrition_targets(profile)
 
-    rows = connection.execute(
-        select(
-            CognitiveObject.id,
-            CognitiveObject.metadata_json,
-            CognitiveObject.source_id,
-            Source.source_type,
-            Source.uri,
-        )
-        .join(Source, CognitiveObject.source_id == Source.id)
-        .where(
-            CognitiveObject.subject_id == subject_id,
-            CognitiveObject.namespace == "health",
-            CognitiveObject.kind.in_(["health_log", "meal_log", "exercise_log"]),
-        )
-    ).mappings().all()
-
+    logs = kernel.list_objects(
+        subject_id=subject_id,
+        namespace="health",
+        kinds=("health_log", "meal_log", "exercise_log"),
+        limit=200,
+    )
     totals = {
         "calories": 0.0,
         "protein_g": 0.0,
@@ -153,12 +133,12 @@ def persist_health_check(
     }
     log_ids: list[str] = []
     sources: list[tuple[str, str, str, str | None]] = []
-    for row in rows:
-        if row["metadata_json"].get("logged_at") != logged_at:
+    for log in logs:
+        if log.metadata.get("logged_at") != logged_at:
             continue
-        log_ids.append(row["id"])
+        log_ids.append(log.id)
         nutrition = normalize_nutrition(
-            row["metadata_json"].get("nutrition", {}),
+            log.metadata.get("nutrition", {}),
             reject_unknown=False,
         )
         for key in totals:
@@ -166,10 +146,10 @@ def persist_health_check(
                 totals[key] += float(nutrition[key])
         sources.append(
             (
-                row["id"],
-                row["source_id"],
-                row["source_type"],
-                row["uri"],
+                log.id,
+                log.source.id,
+                log.source.source_type,
+                log.source.uri,
             )
         )
 
@@ -190,10 +170,9 @@ def persist_health_check(
         "targets": targets,
         "assumptions": assumptions,
     }
-    analysis_id = save_analysis(
-        connection,
+    analysis = kernel.analyze(
         subject_id=subject_id,
-        subject_object_ids=log_ids,
+        subject_object_ids=log_ids or [goal.id],
         question=f"分析 {logged_at} 的健康记录",
         answer=str(summary),
         evidence_object_ids=log_ids,
@@ -202,4 +181,4 @@ def persist_health_check(
             "assumptions": assumptions,
         },
     )
-    return analysis_id, summary, sources, next_actions
+    return analysis.id, summary, sources, next_actions

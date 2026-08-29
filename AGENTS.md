@@ -15,12 +15,45 @@ Hermes 负责：
 Relink 负责：
 
 - 通用认知内核
-- 长期记忆和语义检索
+- 长期记忆、关键词检索和可选语义检索
 - 对象关系和来源证据
 - 目标、计划、任务和工作流
 - 领域适配包
 
 完整设计见 [docs/architecture.md](docs/architecture.md)。涉及架构或新功能时，必须先阅读该文档。
+
+## 开发环境
+
+本项目默认使用 WSL/Linux 环境开发和验证，不使用 Windows 原生虚拟环境。
+
+默认路径：
+
+```text
+/mnt/d/code/relink
+```
+
+默认 Python 和命令入口：
+
+```text
+.venv/bin/python
+.venv/bin/relink
+.venv/bin/relink-mcp
+.venv/bin/alembic
+```
+
+在 Windows PowerShell 中执行项目命令时，优先通过 WSL 调用：
+
+```powershell
+wsl.exe bash -lc "cd /mnt/d/code/relink && .venv/bin/python -m pytest -q"
+```
+
+不要查找或假设存在 `.venv\Scripts\python.exe`、`.venv\Scripts\relink-mcp.exe` 等 Windows 虚拟环境入口。当前仓库中的 `.venv` 是 WSL/Linux 虚拟环境。
+
+数据库和 Hermes MCP 注册路径也以 WSL 为准：
+
+```text
+/mnt/d/code/relink/.venv/bin/relink-mcp
+```
 
 ## 强制架构边界
 

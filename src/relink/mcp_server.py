@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from relink.kernel.models import ObjectRecord, SourceDraft, SourceRecord
 from relink.kernel.services import CognitiveKernel
+from relink.runtime import create_cognitive_kernel
 from relink.domains.health.tools import (
     HealthResult,
     create_health_goal,
@@ -27,7 +28,6 @@ from relink.domains.ideas.tools import (
     related_ideas,
 )
 from relink.storage.db import create_engine
-from relink.storage.repositories import SqlAlchemyKernelRepository
 from relink.settings import DEFAULT_RELINK_TIMEZONE, Settings
 
 
@@ -95,7 +95,7 @@ server = MCPServer(
 _engine: Engine | None = None
 _engine_url: str | None = None
 _kernel: CognitiveKernel | None = None
-_kernel_url: str | None = None
+_kernel_url: tuple[str, str | None, str | None] | None = None
 
 
 def health_status() -> HealthStatus:
@@ -168,19 +168,23 @@ def _cognitive_kernel() -> CognitiveKernel:
     global _kernel, _kernel_url
 
     try:
-        database_url = Settings().database_url
+        settings = Settings()
     except ValidationError as exc:
         raise RuntimeError("Relink configuration is incomplete") from exc
+    database_url = settings.database_url
+    config = settings.embedding_config
+    cache_key = (
+        database_url,
+        None if config is None else config.base_url,
+        None if config is None else config.model,
+    )
     engine = _storage_engine()
-    if _kernel is None or _kernel_url != database_url:
-        repository = SqlAlchemyKernelRepository(engine)
-        _kernel = CognitiveKernel(
-            objects=repository,
-            search=repository,
-            relations=repository,
-            analyses=repository,
+    if _kernel is None or _kernel_url != cache_key:
+        _kernel = create_cognitive_kernel(
+            engine=engine,
+            embedding_config=config,
         )
-        _kernel_url = database_url
+        _kernel_url = cache_key
     return _kernel
 
 
@@ -358,7 +362,7 @@ def idea_capture(
 ) -> IdeaResult:
     try:
         return capture_idea(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             content=content,
             summary=summary,
@@ -385,7 +389,7 @@ def idea_feasibility(
 ) -> IdeaResult:
     try:
         return analyze_idea_feasibility(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             idea_id=idea_id,
             question=question,
@@ -409,7 +413,7 @@ def idea_related(
 ) -> IdeaResult:
     try:
         return related_ideas(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             object_id=object_id,
             limit=limit,
@@ -441,7 +445,7 @@ def goal_create(
 ) -> HealthResult:
     try:
         return create_health_goal(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             title=title,
             profile=profile.model_dump(),
@@ -464,7 +468,7 @@ def goal_update(
 ) -> HealthResult:
     try:
         return update_health_goal(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             goal_id=goal_id,
             status=status,
@@ -489,7 +493,7 @@ def health_log(
 ) -> HealthResult:
     try:
         return log_health(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             content=content,
             log_type=log_type,
@@ -513,7 +517,7 @@ def health_check_tool(
 ) -> HealthResult:
     try:
         return run_health_check(
-            _storage_engine(),
+            _cognitive_kernel(),
             subject_id=subject_id,
             goal_id=goal_id,
             logged_at=logged_at,

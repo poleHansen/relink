@@ -4,15 +4,19 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Sequence
 from uuid import uuid4
 
-from sqlalchemy import Float, func, insert, select
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from relink.kernel.models import CaptureDraft
+from relink.kernel.ports import EmbeddingProviderError
 from relink.kernel.models import (
     AnalysisDraft,
     AnalysisRecord,
     ObjectRecord,
+    GoalDraft,
+    GoalRecord,
     RelationDraft,
     RelationRecord,
     SourceRecord,
@@ -118,7 +122,7 @@ def save_goal(
     subject_id: str,
     title: str,
     description: str | None,
-    profile: dict[str, Any],
+    metadata: dict[str, Any],
 ) -> str:
     _ensure_subject(connection, subject_id)
     goal_id = str(uuid4())
@@ -129,7 +133,7 @@ def save_goal(
             title=title,
             description=description,
             status="active",
-            metadata_json={"profile": dict(profile)},
+            metadata_json=dict(metadata),
         )
     )
     return goal_id
@@ -189,6 +193,7 @@ def _object_record(
         created_at=object_row.created_at,
         updated_at=object_row.updated_at,
         source=_source_record(source),
+        embedding_model=object_row.embedding_model,
     )
 
 
@@ -202,6 +207,19 @@ def _relation_record(relation: Relation) -> RelationRecord:
         confidence=relation.confidence,
         evidence_object_id=relation.evidence_object_id,
         created_at=relation.created_at,
+    )
+
+
+def _goal_record(goal: Goal) -> GoalRecord:
+    return GoalRecord(
+        id=goal.id,
+        subject_id=goal.subject_id,
+        title=goal.title,
+        description=goal.description,
+        status=goal.status,
+        metadata=dict(goal.metadata_json),
+        created_at=goal.created_at,
+        updated_at=goal.updated_at,
     )
 
 
@@ -259,6 +277,89 @@ class SqlAlchemyKernelRepository:
             if row is None:
                 return None
             return _object_record(row[0], row[1])
+
+    def save_embedding(
+        self,
+        *,
+        subject_id: str,
+        object_id: str,
+        model: str,
+        embedding: Sequence[float],
+    ) -> None:
+        try:
+            with self._connection() as connection:
+                result = connection.execute(
+                    update(CognitiveObject)
+                    .where(
+                        CognitiveObject.id == object_id,
+                        CognitiveObject.subject_id == subject_id,
+                    )
+                    .values(
+                        embedding=list(embedding),
+                        embedding_model=model,
+                    )
+                )
+        except SQLAlchemyError as exc:
+            raise EmbeddingProviderError("embedding storage failed") from exc
+        if result.rowcount != 1:
+            raise EmbeddingProviderError("embedding object was not found")
+
+    def list_objects(
+        self,
+        *,
+        subject_id: str,
+        namespace: str | None,
+        kinds: Sequence[str] | None,
+        status: str | None,
+        limit: int,
+    ) -> list[ObjectRecord]:
+        with self._session() as session:
+            statement = (
+                select(CognitiveObject, Source)
+                .join(Source, CognitiveObject.source_id == Source.id)
+                .where(CognitiveObject.subject_id == subject_id)
+            )
+            if namespace:
+                statement = statement.where(CognitiveObject.namespace == namespace)
+            if kinds:
+                statement = statement.where(CognitiveObject.kind.in_(tuple(kinds)))
+            if status:
+                statement = statement.where(CognitiveObject.status == status)
+            rows = session.execute(
+                statement.order_by(CognitiveObject.created_at.desc()).limit(limit)
+            ).all()
+        return [
+            _object_record(object_row, source)
+            for object_row, source in rows
+        ]
+
+    def list_objects_requiring_embedding(
+        self,
+        *,
+        model: str,
+        after_id: str | None,
+        limit: int,
+    ) -> list[ObjectRecord]:
+        with self._session() as session:
+            statement = (
+                select(CognitiveObject, Source)
+                .join(Source, CognitiveObject.source_id == Source.id)
+                .where(
+                    or_(
+                        CognitiveObject.embedding.is_(None),
+                        CognitiveObject.embedding_model.is_distinct_from(model),
+                    )
+                )
+                .order_by(CognitiveObject.id)
+                .limit(limit)
+            )
+            if after_id is not None:
+                statement = statement.where(CognitiveObject.id > after_id)
+            rows = session.execute(statement).all()
+        return [
+            _object_record(object_row, source)
+            for object_row, source in rows
+        ]
 
     def keyword(
         self,
@@ -336,20 +437,23 @@ class SqlAlchemyKernelRepository:
         *,
         subject_id: str,
         embedding: Sequence[float],
+        model: str,
         namespace: str | None,
         kind: str | None,
         status: str | None,
         limit: int,
     ) -> list[SearchCandidate]:
-        distance = CognitiveObject.embedding.cosine_distance(list(embedding))
+        distance = CognitiveObject.embedding.cosine_distance(
+            list(embedding)
+        ).label("distance")
         statement = (
-            select(CognitiveObject, Source, distance.label("distance"))
+            select(CognitiveObject, Source, distance)
             .join(Source, CognitiveObject.source_id == Source.id)
             .where(
                 CognitiveObject.subject_id == subject_id,
                 CognitiveObject.embedding.is_not(None),
+                CognitiveObject.embedding_model == model,
             )
-            .order_by(distance.asc())
         )
         if namespace:
             statement = statement.where(CognitiveObject.namespace == namespace)
@@ -357,16 +461,20 @@ class SqlAlchemyKernelRepository:
             statement = statement.where(CognitiveObject.kind == kind)
         if status:
             statement = statement.where(CognitiveObject.status == status)
-
-        with self._session() as session:
-            rows = session.execute(statement.limit(limit)).all()
+        try:
+            with self._session() as session:
+                rows = session.execute(
+                    statement.order_by(distance).limit(limit)
+                ).all()
+        except SQLAlchemyError as exc:
+            raise EmbeddingProviderError("semantic storage query failed") from exc
         return [
             SearchCandidate(
-                object=_object_record(row[0], row[1]),
-                score=max(0.0, 1.0 - float(row[2])),
+                object=_object_record(object_row, source),
+                score=1 - float(row_distance),
                 reason="semantic",
             )
-            for row in rows
+            for object_row, source, row_distance in rows
         ]
 
     def create_relation(self, draft: RelationDraft) -> RelationRecord:
@@ -459,3 +567,46 @@ class SqlAlchemyKernelRepository:
             model_metadata=draft.model_metadata,
             created_at=draft.created_at,
         )
+
+    def save_goal(self, draft: GoalDraft) -> GoalRecord:
+        with self._connection() as connection:
+            goal_id = save_goal(
+                connection,
+                subject_id=draft.subject_id,
+                title=draft.title,
+                description=draft.description,
+                metadata=draft.metadata,
+            )
+        goal = self.get_goal(draft.subject_id, goal_id)
+        if goal is None:
+            raise RuntimeError("saved goal could not be loaded")
+        return goal
+
+    def update_goal(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str,
+        status: str | None,
+        title: str | None,
+    ) -> GoalRecord | None:
+        with self._connection() as connection:
+            if not update_goal(
+                connection,
+                subject_id=subject_id,
+                goal_id=goal_id,
+                status=status,
+                title=title,
+            ):
+                return None
+        return self.get_goal(subject_id, goal_id)
+
+    def get_goal(self, subject_id: str, goal_id: str) -> GoalRecord | None:
+        with self._session() as session:
+            goal = session.scalar(
+                select(Goal).where(
+                    Goal.id == goal_id,
+                    Goal.subject_id == subject_id,
+                )
+            )
+            return None if goal is None else _goal_record(goal)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import uuid4
 
@@ -7,6 +8,9 @@ from .analysis import build_analysis, persist_analysis
 from .models import (
     AnalysisRecord,
     CaptureDraft,
+    EmbeddingBackfillResult,
+    GoalDraft,
+    GoalRecord,
     ObjectRecord,
     RelationRecord,
 )
@@ -15,13 +19,18 @@ from .ports import (
     AnalysisRepository,
     Clock,
     EmbeddingProvider,
+    EmbeddingProviderError,
+    GoalRepository,
     ObjectRepository,
     RelationRepository,
     SearchProvider,
 )
 from .relations import build_relation, persist_relation, related_objects
-from .retrieval import RetrievalResult, hybrid_search, merge_candidates, SearchCandidate
+from .retrieval import RetrievalResult, keyword_search, merge_candidates, SearchCandidate
 from .models import ObjectDraft, SourceDraft, utc_now
+
+
+logger = logging.getLogger(__name__)
 
 
 class SystemClock:
@@ -39,6 +48,7 @@ class CognitiveKernel:
         search: SearchProvider | None = None,
         relations: RelationRepository | None = None,
         analyses: AnalysisRepository | None = None,
+        goals: GoalRepository | None = None,
         embeddings: EmbeddingProvider | None = None,
         clock: Clock | None = None,
     ) -> None:
@@ -46,6 +56,7 @@ class CognitiveKernel:
         self.search_provider = search
         self.relation_repository = relations
         self.analysis_repository = analyses
+        self.goal_repository = goals
         self.embedding_provider = embeddings
         self.clock = clock or SystemClock()
 
@@ -73,12 +84,101 @@ class CognitiveKernel:
             uri=uri,
             metadata=metadata,
         )
-        return persist_capture(self.objects, captured)
+        persisted = persist_capture(self.objects, captured)
+        if self.embedding_provider is None:
+            return persisted
+        try:
+            self.objects.save_embedding(
+                subject_id=subject_id,
+                object_id=persisted.object.id,
+                model=self.embedding_provider.model,
+                embedding=self.embedding_provider.embed(persisted.object.content),
+            )
+        except EmbeddingProviderError:
+            logger.warning(
+                "embedding enrichment failed for object %s",
+                persisted.object.id,
+                exc_info=True,
+            )
+        return persisted
 
     def get(self, *, subject_id: str, object_id: str) -> ObjectRecord | None:
         if self.objects is None:
             raise RuntimeError("object repository is not configured")
         return self.objects.get_object(subject_id, object_id)
+
+    def list_objects(
+        self,
+        *,
+        subject_id: str,
+        namespace: str | None = None,
+        kinds: list[str] | tuple[str, ...] | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[ObjectRecord]:
+        if self.objects is None:
+            raise RuntimeError("object repository is not configured")
+        return list(
+            self.objects.list_objects(
+                subject_id=subject_id,
+                namespace=namespace,
+                kinds=kinds,
+                status=status,
+                limit=max(1, min(limit, 200)),
+            )
+        )
+
+    def backfill_embeddings(
+        self,
+        *,
+        batch_size: int = 100,
+    ) -> EmbeddingBackfillResult:
+        if self.objects is None:
+            raise RuntimeError("object repository is not configured")
+        if self.embedding_provider is None:
+            raise RuntimeError("embedding provider is not configured")
+
+        after_id: str | None = None
+        attempted = 0
+        updated = 0
+        failed = 0
+        limit = max(1, min(batch_size, 500))
+        while True:
+            objects = list(
+                self.objects.list_objects_requiring_embedding(
+                    model=self.embedding_provider.model,
+                    after_id=after_id,
+                    limit=limit,
+                )
+            )
+            if not objects:
+                break
+            for object_row in objects:
+                attempted += 1
+                try:
+                    self.objects.save_embedding(
+                        subject_id=object_row.subject_id,
+                        object_id=object_row.id,
+                        model=self.embedding_provider.model,
+                        embedding=self.embedding_provider.embed(
+                            object_row.content
+                        ),
+                    )
+                except EmbeddingProviderError:
+                    failed += 1
+                    logger.warning(
+                        "embedding backfill failed for object %s",
+                        object_row.id,
+                        exc_info=True,
+                    )
+                else:
+                    updated += 1
+            after_id = objects[-1].id
+        return EmbeddingBackfillResult(
+            attempted=attempted,
+            updated=updated,
+            failed=failed,
+        )
 
     def search(
         self,
@@ -94,9 +194,8 @@ class CognitiveKernel:
         if self.search_provider is None:
             raise RuntimeError("search provider is not configured")
         bounded_limit = max(1, min(limit, 50))
-        results = hybrid_search(
+        results = keyword_search(
             self.search_provider,
-            self.embedding_provider,
             subject_id=subject_id,
             query=query,
             namespace=namespace,
@@ -104,8 +203,34 @@ class CognitiveKernel:
             status=status,
             limit=bounded_limit,
         )
+        semantic_candidates: list[SearchCandidate] = []
+        if self.embedding_provider is not None:
+            try:
+                semantic_candidates = list(
+                    self.search_provider.semantic(
+                        subject_id=subject_id,
+                        embedding=self.embedding_provider.embed(query),
+                        model=self.embedding_provider.model,
+                        namespace=namespace,
+                        kind=kind,
+                        status=status,
+                        limit=bounded_limit,
+                    )
+                )
+            except EmbeddingProviderError:
+                logger.warning("semantic retrieval failed", exc_info=True)
+
         if not include_related or self.relation_repository is None:
-            return results
+            if not semantic_candidates:
+                return results
+            return merge_candidates(
+                [
+                    SearchCandidate(result.object, result.score, result.reason)
+                    for result in results
+                ],
+                semantic_candidates,
+                limit=bounded_limit,
+            )
 
         related_candidates: list[SearchCandidate] = []
         for result in results:
@@ -127,7 +252,7 @@ class CognitiveKernel:
                 SearchCandidate(result.object, result.score, result.reason)
                 for result in results
             ],
-            related_candidates,
+            [*semantic_candidates, *related_candidates],
             limit=bounded_limit,
         )
 
@@ -192,6 +317,55 @@ class CognitiveKernel:
             clock=self.clock,
         )
         return persist_analysis(self.analysis_repository, draft)
+
+    def create_goal(
+        self,
+        *,
+        subject_id: str,
+        title: str,
+        description: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> GoalRecord:
+        if self.goal_repository is None:
+            raise RuntimeError("goal repository is not configured")
+        normalized_title = title.strip()
+        if not subject_id.strip():
+            raise ValueError("subject_id must not be empty")
+        if not normalized_title:
+            raise ValueError("goal title must not be empty")
+        draft = GoalDraft(
+            subject_id=subject_id,
+            title=normalized_title,
+            description=description,
+            metadata=dict(metadata or {}),
+            created_at=self.clock.now(),
+        )
+        return self.goal_repository.save_goal(draft)
+
+    def update_goal(
+        self,
+        *,
+        subject_id: str,
+        goal_id: str,
+        status: str | None = None,
+        title: str | None = None,
+    ) -> GoalRecord:
+        if self.goal_repository is None:
+            raise RuntimeError("goal repository is not configured")
+        updated = self.goal_repository.update_goal(
+            subject_id=subject_id,
+            goal_id=goal_id,
+            status=status,
+            title=title,
+        )
+        if updated is None:
+            raise ValueError("goal not found or no update was supplied")
+        return updated
+
+    def get_goal(self, *, subject_id: str, goal_id: str) -> GoalRecord | None:
+        if self.goal_repository is None:
+            raise RuntimeError("goal repository is not configured")
+        return self.goal_repository.get_goal(subject_id, goal_id)
 
 
 def build_capture(
