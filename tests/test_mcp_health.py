@@ -21,6 +21,8 @@ def test_mcp_server_exposes_health_check_tool():
     assert [tool.name for tool in tools] == [
         "service_health_check",
         "current_time",
+        "pack_list",
+        "pack_install",
         "cognitive_capture",
         "cognitive_search",
         "cognitive_related",

@@ -184,3 +184,41 @@ def test_host_reports_registration_error_without_stopping_other_packs():
     assert host.errors[0].message == (
         "failed to register Pack test.broken: bad registration"
     )
+
+
+def test_host_registers_one_pack_only_once():
+    class CountingPack(ToolPack):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def register_mcp_tools(self, server, context: PackContext) -> None:
+            self.calls += 1
+            super().register_mcp_tools(server, context)
+
+    pack = CountingPack()
+    server = MCPServer(name="test", version="0.1.0")
+    host = PluginHost(
+        registry=StaticPackRegistry([pack]),
+        installations=MemoryPackInstallationRepository(
+            [
+                PackInstallationRecord(
+                    pack_id="test.tools",
+                    package_name="relink-pack-test",
+                    package_version="1.0.0",
+                    source="local",
+                    source_revision=None,
+                    enabled=True,
+                    configuration={},
+                )
+            ]
+        ),
+        context=PackContext(kernel=object()),
+    )
+
+    assert host.register_pack_tools("test.tools", server) is True
+    assert host.register_pack_tools("test.tools", server) is True
+
+    assert pack.calls == 1
+    assert [tool.name for tool in asyncio.run(server.list_tools())] == [
+        "plugin_echo"
+    ]

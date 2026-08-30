@@ -1,10 +1,14 @@
 from dataclasses import dataclass
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 DEFAULT_RELINK_TIMEZONE = "Asia/Shanghai"
+DEFAULT_PACK_CATALOG_URL = (
+    "https://raw.githubusercontent.com/poleHansen/"
+    "relink-plugins/main/catalog.toml"
+)
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,14 @@ class Settings(BaseSettings):
     embedding_model: str | None = None
     relink_env: str = "development"
     relink_timezone: str = DEFAULT_RELINK_TIMEZONE
+    pack_catalog_url: str = Field(
+        default=DEFAULT_PACK_CATALOG_URL,
+        validation_alias="RELINK_PACK_CATALOG_URL",
+    )
+    pack_repository_revision: str | None = Field(
+        default=None,
+        validation_alias="RELINK_PACK_REPOSITORY_REVISION",
+    )
 
     @model_validator(mode="after")
     def validate_embedding_configuration(self) -> "Settings":

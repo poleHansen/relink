@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 import logging
 import os
 from typing import Any, Literal, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from pydantic import ValidationError
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -19,6 +20,9 @@ from relink.kernel.models import (
     TaskRecord,
 )
 from relink.kernel.services import CognitiveKernel
+from relink.plugins.catalog import CatalogError, PackCatalogDocument, load_catalog
+from relink.plugins.host import PluginHost
+from relink.plugins.installer import PackInstallationError, PackInstaller
 from relink.plugins.registry import PackLoadError
 from relink.runtime import create_cognitive_kernel, create_plugin_host
 from relink.storage.db import create_engine
@@ -61,6 +65,7 @@ _kernel: CognitiveKernel | None = None
 _kernel_url: tuple[str, str | None, str | None] | None = None
 _plugins_registered = False
 _plugin_errors: list[PackLoadError] = []
+_plugin_host: PluginHost | None = None
 
 
 def health_status() -> HealthStatus:
@@ -154,7 +159,7 @@ def _cognitive_kernel() -> CognitiveKernel:
 
 
 def register_installed_pack_tools() -> None:
-    global _plugins_registered, _plugin_errors
+    global _plugins_registered, _plugin_errors, _plugin_host
 
     if _plugins_registered:
         return
@@ -164,6 +169,7 @@ def register_installed_pack_tools() -> None:
             engine=engine,
             kernel=_cognitive_kernel(),
         )
+        _plugin_host = host
         host.register_enabled_pack_tools(server)
         _plugin_errors = list(host.errors)
     except Exception as exc:  # noqa: BLE001
@@ -176,6 +182,161 @@ def register_installed_pack_tools() -> None:
     for error in _plugin_errors:
         logger.warning("%s", error.message)
     _plugins_registered = True
+
+
+def _plugin_host_instance() -> PluginHost:
+    global _plugin_host
+
+    if _plugin_host is None:
+        _plugin_host = create_plugin_host(
+            engine=_storage_engine(),
+            kernel=_cognitive_kernel(),
+        )
+    return _plugin_host
+
+
+def _pack_catalog() -> PackCatalogDocument:
+    settings = Settings()
+    catalog = load_catalog(settings.pack_catalog_url)
+    revision = settings.pack_repository_revision
+    if revision is None or revision == catalog.repository_revision:
+        return catalog
+    return replace(
+        catalog,
+        repository_revision=revision,
+        packs=tuple(
+            replace(pack, repository_revision=revision)
+            for pack in catalog.packs
+        ),
+    )
+
+
+def _pack_installer() -> PackInstaller:
+    host = _plugin_host_instance()
+    return PackInstaller(
+        catalog_loader=_pack_catalog,
+        registry=host.registry,
+        installations=host.installations,
+        host=host,
+        server=server,
+    )
+
+
+class PackListResult(TypedDict):
+    status: str
+    packs: list[dict[str, Any]]
+    summary: str
+
+
+class PackInstallResult(TypedDict):
+    status: str
+    pack_id: str
+    installed: bool
+    enabled: bool
+    summary: str
+    refresh_required: bool
+    restart_required: bool
+
+
+def _pack_error(summary: str) -> PackListResult:
+    return {"status": "error", "packs": [], "summary": summary}
+
+
+@server.tool(
+    name="pack_list",
+    description="List official Relink Packs and their installation status.",
+    structured_output=True,
+)
+def pack_list() -> PackListResult:
+    try:
+        catalog = _pack_catalog()
+        records = {
+            record.pack_id: record
+            for record in _plugin_host_instance().installations.list_installations()
+        }
+    except (CatalogError, RuntimeError, SQLAlchemyError, ValidationError) as exc:
+        return _pack_error(str(exc))
+
+    packs = []
+    for pack in catalog.packs:
+        record = records.get(pack.pack_id)
+        packs.append(
+            {
+                "pack_id": pack.pack_id,
+                "name": pack.name,
+                "package_name": pack.package_name,
+                "version": pack.version,
+                "description": pack.description,
+                "installed": record is not None,
+                "enabled": record is not None and record.enabled,
+            }
+        )
+    return {
+        "status": "ok",
+        "packs": packs,
+        "summary": f"Found {len(packs)} official Pack(s).",
+    }
+
+
+@server.tool(
+    name="pack_install",
+    description="Install and enable one official Relink Pack by pack_id.",
+    structured_output=True,
+)
+async def pack_install(
+    pack_id: str,
+    context: Context | None = None,
+) -> PackInstallResult:
+    try:
+        catalog = _pack_catalog()
+        if catalog.get(pack_id) is None:
+            available = ", ".join(pack.pack_id for pack in catalog.packs)
+            return {
+                "status": "error",
+                "pack_id": pack_id,
+                "installed": False,
+                "enabled": False,
+                "summary": f"Unknown official Pack: {pack_id}. Available: {available}",
+                "refresh_required": False,
+                "restart_required": False,
+            }
+
+        result = _pack_installer().install(pack_id)
+        refresh_required = True
+        if result.enabled and context is not None:
+            try:
+                await context.session.send_tool_list_changed()
+            except (AttributeError, ValueError):
+                pass
+            else:
+                refresh_required = False
+        elif not result.enabled:
+            refresh_required = False
+        return {
+            "status": "ok" if result.enabled else "error",
+            "pack_id": result.pack_id,
+            "installed": result.installed,
+            "enabled": result.enabled,
+            "summary": result.message,
+            "refresh_required": refresh_required,
+            "restart_required": False,
+        }
+    except (
+        CatalogError,
+        PackInstallationError,
+        RuntimeError,
+        SQLAlchemyError,
+        ValidationError,
+    ) as exc:
+        return {
+            "status": "error",
+            "pack_id": pack_id,
+            "installed": False,
+            "enabled": False,
+            "summary": str(exc),
+            "refresh_required": False,
+            "restart_required": False,
+        }
 
 
 def _error_result(summary: str) -> CognitiveResult:

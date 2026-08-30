@@ -1004,7 +1004,7 @@ class SqlAlchemyPackInstallationRepository:
             for record in self.list_enabled_installations()
         }
 
-    def list_enabled_installations(self) -> list[PackInstallationRecord]:
+    def list_installations(self) -> list[PackInstallationRecord]:
         if not inspect(self.bind).has_table("pack_installations"):
             return []
         with self._connection() as connection:
@@ -1017,7 +1017,7 @@ class SqlAlchemyPackInstallationRepository:
                     PackInstallation.source_revision,
                     PackInstallation.enabled,
                     PackInstallation.configuration_json,
-                ).where(PackInstallation.enabled.is_(True))
+                )
             ).all()
         return [
             PackInstallationRecord(
@@ -1031,3 +1031,6 @@ class SqlAlchemyPackInstallationRepository:
             )
             for row in rows
         ]
+
+    def list_enabled_installations(self) -> list[PackInstallationRecord]:
+        return [record for record in self.list_installations() if record.enabled]

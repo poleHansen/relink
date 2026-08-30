@@ -50,8 +50,14 @@ class PackFactory(Protocol):
 
 
 class PackInstallationRepository(Protocol):
+    def list_installations(self) -> list[PackInstallationRecord]:
+        ...
+
     def list_enabled_pack_ids(self) -> set[str]:
         ...
 
     def list_enabled_installations(self) -> list[PackInstallationRecord]:
+        ...
+
+    def save_installation(self, record: PackInstallationRecord) -> None:
         ...
