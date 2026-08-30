@@ -38,7 +38,8 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 - 当前 Idea 和 Health 实现已经通过 `CognitiveKernel` 访问存储，但仍在 Core 仓库的 `src/relink/domains` 下；它们必须迁移到独立的 `relink-plugins` 仓库子目录，之后不再作为 Core 内部领域模块保留。
 - Hermes MCP Inspector、Hermes 注册和真实聊天端到端闭环已完成验证。
 - Health Task 闭环已实现：通用 Kernel 支持任务创建、查询和状态更新，Hermes 可将健康分析建议显式转换为 Goal 关联任务。
-- Plugin SDK、Plugin Registry、Pack 启用状态和动态 MCP 工具注册尚未实现。
+- Plugin SDK、Plugin Registry、Pack 启用状态和启动期 MCP 工具注册已实现；
+  Idea 和 Health 仍待迁移到 `relink-plugins`。
 - Action 执行层、数据驱动 Schedule 和 Health 主动工作流尚未实现。
 - Paper Pack、Automatic Context、Production Deployment 均未开始。
 
@@ -554,34 +555,40 @@ Expected: Hermes calls the MCP tools, Relink persists data, and the final reply 
 - Modify: `src/relink/mcp_server.py`
 - Modify: `src/relink/runtime.py`
 
-- [ ] **Step 1: Define the public Pack protocol**
+- [x] **Step 1: Define the public Pack protocol**
 
 Define `PackManifest`, `PackContext`, and the plugin factory contract. The public
 context may expose Kernel and future Action/Schedule services, but must not expose
 SQLAlchemy models or private MCP server state.
 
-- [ ] **Step 2: Discover installed Packs through entry points**
+- [x] **Step 2: Discover installed Packs through entry points**
 
 Load the `relink.packs` entry-point group. A broken or incompatible Pack must
 produce a readable error and must not prevent Core health checks from starting.
 
-- [ ] **Step 3: Add Pack enablement state**
+- [x] **Step 3: Add Pack enablement state**
 
 Persist installed source, package version, source revision, enabled state, and
 configuration in Core-owned storage. Installation itself is performed by the
 environment/CLI, while enablement is controlled by Relink.
 
-- [ ] **Step 4: Register tools only for enabled Packs**
+- [x] **Step 4: Register tools only for enabled Packs**
 
 The MCP Host loads enabled Packs before the MCP transport starts. The first
 implementation takes effect after process restart; no runtime hot reload is
 required.
 
-- [ ] **Step 5: Test the empty-Core and plugin-loaded modes**
+- [x] **Step 5: Test the empty-Core and plugin-loaded modes**
 
 Core must start with zero Packs. A separately installed test Pack must be
 discoverable, enableable, and able to register one MCP tool without direct
 Storage access.
+
+Current status: Core now provides `relink.plugins` protocol, entry-point
+discovery for the `relink.packs` group, `pack_installations` enablement
+storage, and startup registration through the MCP server. Verification on the
+current workspace: `30 passed`; configured PostgreSQL is at
+`0004_add_pack_installations (head)`.
 
 ### Task 7: Migrate the Idea Pack to the Official Plugin Repository
 

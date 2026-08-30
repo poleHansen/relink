@@ -22,6 +22,7 @@ REQUIRED_TABLES = (
     "goals",
     "tasks",
     "actions",
+    "pack_installations",
 )
 
 

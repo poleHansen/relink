@@ -4,8 +4,14 @@ from relink.integrations.openai_embeddings import (
     OpenAICompatibleEmbeddingProvider,
 )
 from relink.kernel.services import CognitiveKernel
+from relink.plugins.host import PluginHost
+from relink.plugins.protocol import PackContext
+from relink.plugins.registry import EntryPointPackRegistry
 from relink.settings import EmbeddingConfig
-from relink.storage.repositories import SqlAlchemyKernelRepository
+from relink.storage.repositories import (
+    SqlAlchemyKernelRepository,
+    SqlAlchemyPackInstallationRepository,
+)
 
 
 def create_cognitive_kernel(
@@ -30,4 +36,16 @@ def create_cognitive_kernel(
                 model=embedding_config.model,
             )
         ),
+    )
+
+
+def create_plugin_host(
+    *,
+    engine: Engine | Connection,
+    kernel: CognitiveKernel,
+) -> PluginHost:
+    return PluginHost(
+        registry=EntryPointPackRegistry(),
+        installations=SqlAlchemyPackInstallationRepository(engine),
+        context=PackContext(kernel=kernel),
     )

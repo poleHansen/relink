@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Sequence
 from uuid import uuid4
 
-from sqlalchemy import func, insert, or_, select, update
+from sqlalchemy import func, insert, inspect, or_, select, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -24,8 +24,18 @@ from relink.kernel.models import (
     TaskRecord,
 )
 from relink.kernel.retrieval import SearchCandidate
+from relink.plugins.protocol import PackInstallationRecord
 
-from .models import Analysis, CognitiveObject, Goal, Relation, Source, Subject, Task
+from .models import (
+    Analysis,
+    CognitiveObject,
+    Goal,
+    PackInstallation,
+    Relation,
+    Source,
+    Subject,
+    Task,
+)
 
 
 def _ensure_subject(connection: Connection, subject_id: str) -> None:
@@ -714,3 +724,75 @@ class SqlAlchemyKernelRepository:
             if result.rowcount != 1:
                 return None
         return self.get_task(subject_id, task_id)
+
+
+class SqlAlchemyPackInstallationRepository:
+    def __init__(self, bind: Engine | Connection) -> None:
+        self.bind = bind
+
+    @contextmanager
+    def _connection(self) -> Iterator[Connection]:
+        if isinstance(self.bind, Engine):
+            with self.bind.begin() as connection:
+                yield connection
+        else:
+            yield self.bind
+
+    def save_installation(self, record: PackInstallationRecord) -> None:
+        values = {
+            "pack_id": record.pack_id,
+            "package_name": record.package_name,
+            "package_version": record.package_version,
+            "source": record.source,
+            "source_revision": record.source_revision,
+            "enabled": record.enabled,
+            "configuration_json": dict(record.configuration),
+        }
+        with self._connection() as connection:
+            existing = connection.execute(
+                select(PackInstallation.pack_id).where(
+                    PackInstallation.pack_id == record.pack_id
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                connection.execute(insert(PackInstallation).values(**values))
+            else:
+                connection.execute(
+                    update(PackInstallation)
+                    .where(PackInstallation.pack_id == record.pack_id)
+                    .values(**values)
+                )
+
+    def list_enabled_pack_ids(self) -> set[str]:
+        return {
+            record.pack_id
+            for record in self.list_enabled_installations()
+        }
+
+    def list_enabled_installations(self) -> list[PackInstallationRecord]:
+        if not inspect(self.bind).has_table("pack_installations"):
+            return []
+        with self._connection() as connection:
+            rows = connection.execute(
+                select(
+                    PackInstallation.pack_id,
+                    PackInstallation.package_name,
+                    PackInstallation.package_version,
+                    PackInstallation.source,
+                    PackInstallation.source_revision,
+                    PackInstallation.enabled,
+                    PackInstallation.configuration_json,
+                ).where(PackInstallation.enabled.is_(True))
+            ).all()
+        return [
+            PackInstallationRecord(
+                pack_id=row.pack_id,
+                package_name=row.package_name,
+                package_version=row.package_version,
+                source=row.source,
+                source_revision=row.source_revision,
+                enabled=row.enabled,
+                configuration=dict(row.configuration_json),
+            )
+            for row in rows
+        ]

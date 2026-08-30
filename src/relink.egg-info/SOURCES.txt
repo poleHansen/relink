@@ -38,16 +38,4 @@ src/relink/storage/db.py
 src/relink/storage/models.py
 src/relink/storage/repositories.py
 tests/test_capture.py
-tests/test_cli.py
-tests/test_health.py
-tests/test_health_flow.py
-tests/test_idea_flow.py
-tests/test_ideas.py
-tests/test_kernel_storage.py
-tests/test_mcp_capture.py
 tests/test_mcp_health.py
-tests/test_mcp_ideas.py
-tests/test_mcp_stdio.py
-tests/test_runtime.py
-tests/test_settings.py
-tests/test_storage.py

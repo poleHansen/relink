@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+import logging
 import os
 from typing import Any, Literal, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,7 +19,8 @@ from relink.kernel.models import (
     TaskRecord,
 )
 from relink.kernel.services import CognitiveKernel
-from relink.runtime import create_cognitive_kernel
+from relink.plugins.registry import PackLoadError
+from relink.runtime import create_cognitive_kernel, create_plugin_host
 from relink.domains.health.tools import (
     HealthResult,
     create_health_goal,
@@ -34,6 +36,9 @@ from relink.domains.ideas.tools import (
 )
 from relink.storage.db import create_engine
 from relink.settings import DEFAULT_RELINK_TIMEZONE, Settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class HealthStatus(TypedDict):
@@ -101,6 +106,8 @@ _engine: Engine | None = None
 _engine_url: str | None = None
 _kernel: CognitiveKernel | None = None
 _kernel_url: tuple[str, str | None, str | None] | None = None
+_plugins_registered = False
+_plugin_errors: list[PackLoadError] = []
 
 
 def health_status() -> HealthStatus:
@@ -191,6 +198,31 @@ def _cognitive_kernel() -> CognitiveKernel:
         )
         _kernel_url = cache_key
     return _kernel
+
+
+def register_installed_pack_tools() -> None:
+    global _plugins_registered, _plugin_errors
+
+    if _plugins_registered:
+        return
+    try:
+        engine = _storage_engine()
+        host = create_plugin_host(
+            engine=engine,
+            kernel=_cognitive_kernel(),
+        )
+        host.register_enabled_pack_tools(server)
+        _plugin_errors = list(host.errors)
+    except Exception as exc:  # noqa: BLE001
+        _plugin_errors = [
+            PackLoadError(
+                entry_point="plugin_host",
+                message=f"failed to initialize Plugin Host: {exc}",
+            )
+        ]
+    for error in _plugin_errors:
+        logger.warning("%s", error.message)
+    _plugins_registered = True
 
 
 def _error_result(summary: str) -> CognitiveResult:
@@ -642,6 +674,7 @@ def task_update(
 
 
 def main() -> None:
+    register_installed_pack_tools()
     server.run(transport="stdio")
 
 
