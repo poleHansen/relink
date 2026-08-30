@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, Iterator, Sequence
 from uuid import uuid4
 
 from sqlalchemy import func, insert, inspect, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from relink.kernel.models import CaptureDraft
+from relink.kernel.models import ActionDraft, ActionRecord, CaptureDraft
 from relink.kernel.ports import EmbeddingProviderError
 from relink.kernel.models import (
     AnalysisDraft,
@@ -19,6 +21,8 @@ from relink.kernel.models import (
     GoalRecord,
     RelationDraft,
     RelationRecord,
+    ScheduleDraft,
+    ScheduleRecord,
     SourceRecord,
     TaskDraft,
     TaskRecord,
@@ -28,10 +32,12 @@ from relink.plugins.protocol import PackInstallationRecord
 
 from .models import (
     Analysis,
+    Action,
     CognitiveObject,
     Goal,
     PackInstallation,
     Relation,
+    Schedule,
     Source,
     Subject,
     Task,
@@ -266,6 +272,41 @@ def _task_record(task: Task) -> TaskRecord:
         metadata=dict(task.metadata_json),
         created_at=task.created_at,
         updated_at=task.updated_at,
+    )
+
+
+def _action_record(action: Action) -> ActionRecord:
+    return ActionRecord(
+        id=action.id,
+        subject_id=action.subject_id,
+        action_type=action.action_type,
+        payload=dict(action.payload_json),
+        status=action.status,
+        pack_id=action.pack_id,
+        workflow_id=action.workflow_id,
+        dedup_key=action.dedup_key,
+        scheduled_at=action.scheduled_at,
+        executed_at=action.executed_at,
+        failure_reason=action.failure_reason,
+        created_at=action.created_at,
+    )
+
+
+def _schedule_record(schedule: Schedule) -> ScheduleRecord:
+    return ScheduleRecord(
+        id=schedule.id,
+        subject_id=schedule.subject_id,
+        pack_id=schedule.pack_id,
+        workflow_id=schedule.workflow_id,
+        enabled=schedule.enabled,
+        timezone=schedule.timezone,
+        schedule_rule=schedule.schedule_rule,
+        quiet_hours=dict(schedule.quiet_hours),
+        cooldown_seconds=schedule.cooldown_seconds,
+        configuration=dict(schedule.configuration),
+        next_run_at=schedule.next_run_at,
+        created_at=schedule.created_at,
+        updated_at=schedule.updated_at,
     )
 
 
@@ -724,6 +765,200 @@ class SqlAlchemyKernelRepository:
             if result.rowcount != 1:
                 return None
         return self.get_task(subject_id, task_id)
+
+    def find_by_dedup_key(
+        self,
+        subject_id: str,
+        dedup_key: str,
+    ) -> ActionRecord | None:
+        with self._session() as session:
+            action = session.scalar(
+                select(Action).where(
+                    Action.subject_id == subject_id,
+                    Action.dedup_key == dedup_key,
+                )
+            )
+            return None if action is None else _action_record(action)
+
+    def latest_for_dedup_key(
+        self,
+        subject_id: str,
+        dedup_key: str,
+    ) -> ActionRecord | None:
+        with self._session() as session:
+            action = session.scalar(
+                select(Action)
+                .where(
+                    Action.subject_id == subject_id,
+                    Action.dedup_key == dedup_key,
+                )
+                .order_by(Action.created_at.desc())
+            )
+            return None if action is None else _action_record(action)
+
+    def save_action(self, draft: ActionDraft) -> ActionRecord:
+        existing = self.find_by_dedup_key(draft.subject_id, draft.dedup_key)
+        if existing is not None:
+            return existing
+        action_id = str(uuid4())
+        with self._connection() as connection:
+            _ensure_subject(connection, draft.subject_id)
+            connection.execute(
+                postgres_insert(Action)
+                .values(
+                    id=action_id,
+                    subject_id=draft.subject_id,
+                    action_type=draft.action_type,
+                    pack_id=draft.pack_id,
+                    workflow_id=draft.workflow_id,
+                    dedup_key=draft.dedup_key,
+                    payload_json=dict(draft.payload),
+                    status=draft.status,
+                    scheduled_at=draft.scheduled_at,
+                    executed_at=draft.executed_at,
+                    failure_reason=draft.failure_reason,
+                    created_at=draft.created_at,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["subject_id", "dedup_key"]
+                )
+            )
+        action = self.get_action(draft.subject_id, action_id)
+        if action is None:
+            raise RuntimeError("saved action could not be loaded")
+        return action
+
+    def get_action(self, subject_id: str, action_id: str) -> ActionRecord | None:
+        with self._session() as session:
+            action = session.scalar(
+                select(Action).where(
+                    Action.id == action_id,
+                    Action.subject_id == subject_id,
+                )
+            )
+            return None if action is None else _action_record(action)
+
+    def update_action(
+        self,
+        *,
+        subject_id: str,
+        action_id: str,
+        status: str,
+        executed_at: datetime | None,
+        failure_reason: str | None,
+    ) -> ActionRecord | None:
+        with self._connection() as connection:
+            result = connection.execute(
+                update(Action)
+                .where(
+                    Action.id == action_id,
+                    Action.subject_id == subject_id,
+                )
+                .values(
+                    status=status,
+                    executed_at=executed_at,
+                    failure_reason=failure_reason,
+                )
+            )
+            if result.rowcount != 1:
+                return None
+        return self.get_action(subject_id, action_id)
+
+    def save_schedule(self, draft: ScheduleDraft) -> ScheduleRecord:
+        schedule_id = str(uuid4())
+        with self._connection() as connection:
+            _ensure_subject(connection, draft.subject_id)
+            connection.execute(
+                insert(Schedule).values(
+                    id=schedule_id,
+                    subject_id=draft.subject_id,
+                    pack_id=draft.pack_id,
+                    workflow_id=draft.workflow_id,
+                    enabled=draft.enabled,
+                    timezone=draft.timezone,
+                    schedule_rule=draft.schedule_rule,
+                    quiet_hours=dict(draft.quiet_hours),
+                    cooldown_seconds=draft.cooldown_seconds,
+                    configuration=dict(draft.configuration),
+                    next_run_at=draft.next_run_at,
+                    created_at=draft.created_at,
+                    updated_at=draft.created_at,
+                )
+            )
+        schedule = self.get_schedule(draft.subject_id, schedule_id)
+        if schedule is None:
+            raise RuntimeError("saved schedule could not be loaded")
+        return schedule
+
+    def get_schedule(
+        self,
+        subject_id: str,
+        schedule_id: str,
+    ) -> ScheduleRecord | None:
+        with self._session() as session:
+            schedule = session.scalar(
+                select(Schedule).where(
+                    Schedule.id == schedule_id,
+                    Schedule.subject_id == subject_id,
+                )
+            )
+            return None if schedule is None else _schedule_record(schedule)
+
+    def list_due_schedules(self, now: datetime) -> list[ScheduleRecord]:
+        with self._session() as session:
+            schedules = session.scalars(
+                select(Schedule)
+                .where(
+                    Schedule.enabled.is_(True),
+                    Schedule.next_run_at.is_not(None),
+                    Schedule.next_run_at <= now,
+                )
+                .order_by(Schedule.next_run_at.asc())
+            ).all()
+        return [_schedule_record(schedule) for schedule in schedules]
+
+    def update_schedule(
+        self,
+        *,
+        subject_id: str,
+        schedule_id: str,
+        enabled: bool | None,
+        timezone: str | None,
+        schedule_rule: str | None,
+        quiet_hours: dict[str, Any] | None,
+        cooldown_seconds: int | None,
+        configuration: dict[str, Any] | None,
+        next_run_at: datetime | None,
+    ) -> ScheduleRecord | None:
+        values: dict[str, Any] = {}
+        if enabled is not None:
+            values["enabled"] = enabled
+        if timezone is not None:
+            values["timezone"] = timezone
+        if schedule_rule is not None:
+            values["schedule_rule"] = schedule_rule
+        if quiet_hours is not None:
+            values["quiet_hours"] = dict(quiet_hours)
+        if cooldown_seconds is not None:
+            values["cooldown_seconds"] = cooldown_seconds
+        if configuration is not None:
+            values["configuration"] = dict(configuration)
+        if next_run_at is not None:
+            values["next_run_at"] = next_run_at
+        if not values:
+            return None
+        with self._connection() as connection:
+            result = connection.execute(
+                update(Schedule)
+                .where(
+                    Schedule.id == schedule_id,
+                    Schedule.subject_id == subject_id,
+                )
+                .values(**values)
+            )
+            if result.rowcount != 1:
+                return None
+        return self.get_schedule(subject_id, schedule_id)
 
 
 class SqlAlchemyPackInstallationRepository:

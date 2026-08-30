@@ -41,7 +41,7 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 - Health Task 闭环已实现：通用 Kernel 支持任务创建、查询和状态更新，Hermes 可将健康分析建议显式转换为 Goal 关联任务。
 - Plugin SDK、Plugin Registry、Pack 启用状态和启动期 MCP 工具注册已实现；
   Idea 和 Health 均已按启用状态接入 `relink-plugins`。
-- Action 执行层、数据驱动 Schedule 和 Health 主动工作流尚未实现。
+- Action 和数据驱动 Schedule 基础层已实现；Health 主动工作流尚未实现。
 - Paper Pack、Automatic Context、Production Deployment 均未开始。
 
 ## Current Plan Contract
@@ -785,13 +785,13 @@ Current status: Task unit, PostgreSQL integration, runtime wiring, MCP delegatio
 - Modify: `src/relink/kernel/services.py`
 - Modify: `src/relink/storage/models.py`
 - Modify: `src/relink/storage/repositories.py`
-- Create: `migrations/versions/0004_add_action_metadata_and_schedules.py`
+- Create: `migrations/versions/0005_add_actions_and_schedules.py`
 - Create: `tests/unit/kernel/test_actions.py`
 - Create: `tests/unit/kernel/test_schedules.py`
-- Create: `tests/test_actions.py`
-- Create: `tests/test_schedules.py`
+- Create: `tests/test_action_persistence.py`
+- Create: `tests/test_schedule_persistence.py`
 
-- [ ] **Step 1: Define Action records and repository operations**
+- [x] **Step 1: Define Action records and repository operations**
 
 Extend the existing `actions` table rather than creating a second Action table.
 Support pending, delivered, suppressed, and failed states, with payload,
@@ -799,22 +799,30 @@ Support pending, delivered, suppressed, and failed states, with payload,
 failure reason. Repeated creation with the same subject and deduplication key
 must be idempotent.
 
-- [ ] **Step 2: Define Schedule records and repository operations**
+- [x] **Step 2: Define Schedule records and repository operations**
 
 Store subject, Pack, workflow, enabled state, timezone, schedule rule, quiet
 hours, cooldown, and configuration. Do not hard-code a Health schedule in Core.
 
-- [ ] **Step 3: Add Kernel services and validation**
+- [x] **Step 3: Add Kernel services and validation**
 
 Expose generic creation, due-schedule lookup, suppression, delivery/failure
 updates, and configuration updates through ports. The Kernel records Action
 state and applies policies; Hermes remains responsible for Cron triggering and
 message delivery.
 
-- [ ] **Step 4: Add focused persistence and policy tests**
+- [x] **Step 4: Add focused persistence and policy tests**
 
 Cover idempotency, cooldown, quiet hours, subject isolation, disabled schedules,
 and readable failure states.
+
+Current status: the existing `actions` table now stores Pack/workflow identity,
+deduplication keys, delivery failure reasons, and supports concurrent-safe
+idempotent creation per Subject. The new `schedules` table stores
+configuration, quiet hours, cooldown, and an explicit `next_run_at` cursor for
+due lookup; `schedule_rule` is persisted but is not interpreted by Core. Kernel
+unit and PostgreSQL persistence tests pass, and the database is at
+`0005_add_actions_and_schedules (head)`.
 
 ## Proactive and Automatic Context
 

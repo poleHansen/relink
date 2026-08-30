@@ -163,6 +163,72 @@ class TaskRecord:
     updated_at: datetime
 
 
+ACTION_STATUSES = ("pending", "delivered", "suppressed", "failed")
+
+
+@dataclass(frozen=True)
+class ActionDraft:
+    subject_id: str
+    action_type: str
+    payload: dict[str, Any]
+    status: str
+    pack_id: str
+    workflow_id: str
+    dedup_key: str
+    scheduled_at: datetime | None
+    executed_at: datetime | None
+    failure_reason: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ActionRecord:
+    id: str
+    subject_id: str
+    action_type: str
+    payload: dict[str, Any]
+    status: str
+    pack_id: str
+    workflow_id: str
+    dedup_key: str
+    scheduled_at: datetime | None
+    executed_at: datetime | None
+    failure_reason: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ScheduleDraft:
+    subject_id: str
+    pack_id: str
+    workflow_id: str
+    enabled: bool
+    timezone: str
+    schedule_rule: str
+    quiet_hours: dict[str, Any]
+    cooldown_seconds: int
+    configuration: dict[str, Any]
+    next_run_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ScheduleRecord:
+    id: str
+    subject_id: str
+    pack_id: str
+    workflow_id: str
+    enabled: bool
+    timezone: str
+    schedule_rule: str
+    quiet_hours: dict[str, Any]
+    cooldown_seconds: int
+    configuration: dict[str, Any]
+    next_run_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
 @dataclass(frozen=True)
 class SearchCandidate:
     object: ObjectRecord

@@ -6,6 +6,8 @@ from typing import Protocol, Sequence
 from .models import (
     AnalysisDraft,
     AnalysisRecord,
+    ActionDraft,
+    ActionRecord,
     CaptureDraft,
     GoalDraft,
     GoalRecord,
@@ -13,6 +15,8 @@ from .models import (
     RelationDraft,
     RelationRecord,
     SearchCandidate,
+    ScheduleDraft,
+    ScheduleRecord,
     SourceRecord,
     TaskDraft,
     TaskRecord,
@@ -138,6 +142,59 @@ class TaskRepository(Protocol):
         description: str | None,
         due_at: datetime | None,
     ) -> TaskRecord | None:
+        ...
+
+
+class ActionRepository(Protocol):
+    def find_by_dedup_key(
+        self,
+        subject_id: str,
+        dedup_key: str,
+    ) -> ActionRecord | None:
+        ...
+
+    def latest_for_dedup_key(
+        self,
+        subject_id: str,
+        dedup_key: str,
+    ) -> ActionRecord | None:
+        ...
+
+    def save_action(self, draft: ActionDraft) -> ActionRecord:
+        ...
+
+    def update_action(
+        self,
+        *,
+        subject_id: str,
+        action_id: str,
+        status: str,
+        executed_at: datetime | None,
+        failure_reason: str | None,
+    ) -> ActionRecord | None:
+        ...
+
+
+class ScheduleRepository(Protocol):
+    def save_schedule(self, draft: ScheduleDraft) -> ScheduleRecord:
+        ...
+
+    def list_due_schedules(self, now: datetime) -> Sequence[ScheduleRecord]:
+        ...
+
+    def update_schedule(
+        self,
+        *,
+        subject_id: str,
+        schedule_id: str,
+        enabled: bool | None,
+        timezone: str | None,
+        schedule_rule: str | None,
+        quiet_hours: dict[str, Any] | None,
+        cooldown_seconds: int | None,
+        configuration: dict[str, Any] | None,
+        next_run_at: datetime | None,
+    ) -> ScheduleRecord | None:
         ...
 
 

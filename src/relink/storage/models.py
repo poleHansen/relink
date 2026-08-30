@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.schema import Computed
@@ -191,14 +191,53 @@ class Action(Base):
         ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
     )
     action_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    pack_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    dedup_key: Mapped[str] = mapped_column(String(256), nullable=False)
     payload_json: Mapped[dict[str, Any]] = jsonb_column()
     status: Mapped[str] = mapped_column(
         String(32), default="pending", nullable=False
     )
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    __table_args__ = (
+        Index("uq_actions_subject_dedup_key", "subject_id", "dedup_key", unique=True),
+    )
+
+
+class Schedule(Base):
+    __tablename__ = "schedules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(
+        ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    pack_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    schedule_rule: Mapped[str] = mapped_column(String(256), nullable=False)
+    quiet_hours: Mapped[dict[str, Any]] = jsonb_column()
+    cooldown_seconds: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
+    configuration: Mapped[dict[str, Any]] = jsonb_column()
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_schedules_subject_id", "subject_id"),
+        Index("ix_schedules_due", "enabled", "next_run_at"),
     )
 
 
