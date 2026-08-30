@@ -34,11 +34,14 @@ Relink = Personal Cognitive Infrastructure
       ├── File / PDF Adapter
       └── External Service Adapters
                 ↓
-          Domain Packs
-      ├── Idea Pack
-      ├── Health Pack
-      ├── Paper Pack
-      └── Future Domain Packs
+      Plugin Host
+      ├── Pack Registry
+      ├── Pack SDK
+      └── Installed Packs
+          ├── Idea Pack
+          ├── Health Pack
+          ├── Paper Pack
+          └── Future Packs
                 ↓
          Cognitive Kernel
       ├── Object Store
@@ -126,9 +129,33 @@ Create Workflow or Action
 
 原始输入必须先保存，再进行异步提取、分类、摘要和关联，避免分析失败时丢失用户原话。
 
-## 4. Domain Packs
+## 4. Plugin Packs
 
-Domain Pack 是领域适配层，不是另一套独立系统。
+Pack 是通过统一插件协议接入 Relink 的领域适配层。所有官方 Pack
+和未来第三方 Pack 都走同一套加载路径，不区分“内置 Pack”和“外部 Pack”。
+
+Relink Core 仓库不包含具体领域实现。官方 Pack 集中维护在独立的
+`relink-plugins` Git 仓库中，每个 Pack 位于独立子目录，并且是一个可单独
+安装的 Python 包：
+
+```text
+relink-plugins/
+└── packs/
+    ├── ideas/
+    │   ├── pyproject.toml
+    │   └── src/relink_pack_ideas/
+    ├── health/
+    │   ├── pyproject.toml
+    │   └── src/relink_pack_health/
+    └── paper/
+        ├── pyproject.toml
+        └── src/relink_pack_paper/
+```
+
+用户只安装 Relink Core，再按需从 GitHub 安装指定子目录。开发时使用
+side-by-side checkout 和 editable install；这保持物理仓库隔离，同时允许
+快速联调。每个 Pack 必须通过 Python entry point 向 Core 注册，Core 不得
+静态导入具体 Pack。
 
 每个领域包负责：
 
@@ -139,6 +166,17 @@ Domain Pack 是领域适配层，不是另一套独立系统。
 5. 定义领域工作流；
 6. 提供需要的外部连接器；
 7. 将领域能力暴露给 Hermes。
+
+每个 Pack 还必须提供：
+
+1. 唯一的 `pack_id` 和版本信息；
+2. `PackManifest`；
+3. 统一的插件入口；
+4. MCP 工具、工作流和配置的注册函数；
+5. 仅通过 Plugin SDK / Cognitive Kernel 访问 Core 能力。
+
+Pack 不得直接依赖 SQLAlchemy Model、Core 的具体 Repository 实现、
+`mcp_server.py` 内部状态或 Hermes 私有实现。
 
 ### 4.1 Idea Pack
 
@@ -206,11 +244,22 @@ New Domain Pack
 
 Integration Adapter 负责把 Hermes 或其他外部系统接入 Relink。
 
-### 5.1 MCP Adapter
+### 5.1 MCP Adapter and Plugin Host
 
 MCP 是 Hermes 调用 Relink 能力的接口，不是 Relink 的核心。
 
-内部核心 API 可以通用，但对 Hermes 暴露的工具可以保持领域语义清晰：
+MCP Server 启动时由 Plugin Host：
+
+1. 扫描已安装的 `relink.packs` entry points；
+2. 读取 Core 保存的 Pack 启用状态；
+3. 加载已启用 Pack；
+4. 让 Pack 注册 MCP 工具和工作流；
+5. 启动 MCP transport。
+
+第一阶段只在进程启动时加载插件。插件安装、启用、禁用或升级后重启
+MCP 进程，不在运行中的 MCP 会话里动态改变工具集合。
+
+内部核心 API 可以通用，但对 Hermes 暴露的工具保持领域语义清晰：
 
 ```text
 内部能力：
@@ -257,6 +306,10 @@ Domain Pack 负责：
 - 如何判断是否值得提醒；
 - 生成什么内容；
 - 是否去重和限频。
+
+Schedule 配置属于 Core 的通用能力，必须数据驱动，不能把某个 Pack 的
+执行时间写死在代码中。Schedule 至少包含 `subject_id`、`pack_id`、
+`workflow_id`、启用状态、时区、规则、安静时段和冷却策略。
 
 ### 5.4 文件和外部服务适配器
 
@@ -307,16 +360,22 @@ Hermes Cron → Worker / Domain Pack → Kernel
 
 用于论文阅读、文档分析和知识沉淀。
 
-## 7. 部署和拆分策略
+## 7. 插件仓库和部署策略
 
 第一阶段可以部署为：
 
 ```text
 一个 Cognitive MCP Server
-内部包含多个 Domain Pack
+加载多个已安装的 Pack
 ```
 
-这是部署简化，不是领域耦合。
+这是运行时合并，不是代码和仓库耦合。Core 可以在没有任何 Pack 的情况下
+启动；用户按需安装并启用 Pack。
+
+官方 Pack 集中维护在一个 `relink-plugins` 仓库中，而不是为每个 Pack
+单独建立仓库。仓库中的每个子目录仍然必须是独立可安装、可测试、可版本化
+的 Python 包。只有当某个 Pack 未来需要独立团队、独立权限或独立发布节奏
+时，才考虑拆到单独仓库。
 
 当出现以下情况时再拆分：
 
@@ -326,14 +385,15 @@ Hermes Cron → Worker / Domain Pack → Kernel
 - 领域需要单独扩展或独立发布；
 - 单体 MCP 已经影响维护。
 
-拆分 MCP Server 时，Cognitive Kernel 的内部接口不应改变。
+拆分 Pack 仓库或 MCP Server 时，Cognitive Kernel 和 Plugin SDK 的稳定
+接口不应改变。
 
 ## 8. 新功能判断规则
 
 实现新功能前依次判断：
 
 1. 这是通用的保存、检索、关联、工作流或行动能力吗？是则进入 Kernel。
-2. 这是某个领域的规则、对象或流程吗？是则进入 Domain Pack。
+2. 这是某个领域的规则、对象或流程吗？是则进入独立 Pack。
 3. 这是连接 Hermes、文件、网页或第三方服务吗？是则进入 Adapter。
 4. 这是单纯的对话行为吗？优先使用 Hermes Skill、Prompt 或原生扩展。
 
@@ -344,19 +404,22 @@ Relink 的正式架构定义为：
 ```text
 Hermes Runtime
     +
-Integration Adapters
+    Integration Adapters
     +
-Domain Packs
+    Plugin Host + Installed Packs
     +
-Cognitive Kernel
+    Cognitive Kernel
 ```
 
 核心原则：
 
 - Hermes 负责运行和交互；
 - Kernel 负责通用认知能力；
-- Domain Pack 负责领域理解；
+- Plugin Host 负责发现和加载 Pack；
+- Pack 负责领域理解；
 - Adapter 负责外部连接；
+- `relink-plugins` 集中维护官方 Pack，每个子目录可独立安装；
+- Core 不静态依赖具体 Pack，所有 Pack 使用统一 Plugin SDK；
 - 原始数据、来源和证据必须保留；
 - 新功能优先新增领域包，不修改核心；
 - 先实现真实闭环，再根据重复模式抽象；

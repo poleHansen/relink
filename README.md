@@ -10,7 +10,7 @@ Relink 通过 Cognitive Kernel、Domain Packs 和 Integration Adapters，为个�
 
 Relink 当前作为本地 MCP Server 被 Hermes 调用，不提供独立聊天 Web UI。
 
-当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、想法分析记录、健康目标、健康日志记录和 Goal 关联任务。论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
+当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、想法分析记录、健康目标、健康日志记录和 Goal 关联任务。当前 Idea 和 Health 代码仍位于 Core 仓库中，下一阶段会迁移到独立的 `relink-plugins` 官方插件仓库；插件加载、按需安装/启用、论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
 
 使用前需要准备：
 

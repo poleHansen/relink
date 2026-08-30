@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build Relink as a Hermes-connected personal cognitive backend that first completes idea capture, keyword and optional semantic recall, relation discovery, and evidence-backed analysis, then adds domain packs for health, papers, and proactive workflows.
+**Goal:** Build Relink as a Hermes-connected personal cognitive backend with a stable Cognitive Kernel and a uniform plugin system. Idea, Health, Paper, and future domains are installed as Packs from the official `relink-plugins` repository; the Core does not statically depend on any concrete Pack.
 
-**Architecture:** Hermes remains responsible for channels, sessions, model execution, built-in tools, and cron delivery. Relink is one MCP server at first, backed by a Cognitive Kernel and domain packs. The kernel owns generic objects, retrieval, provenance, workflows, and actions; domain packs own domain rules; adapters only translate external systems.
+**Architecture:** Hermes remains responsible for channels, sessions, model execution, built-in tools, and cron delivery. Relink Core provides the Cognitive Kernel, Plugin SDK, Plugin Registry, MCP Host, Action, and Schedule primitives. Packs are independently installable Python packages discovered through entry points; Packs own domain rules and adapters only translate external systems.
 
 **Tech Stack:** Python 3.11, `uv`, the official MCP Python SDK with a version locked after Hermes compatibility testing, PostgreSQL with `pgvector`, SQLAlchemy 2.x, Alembic, `psycopg`, Docker Compose for local infrastructure, and `pytest`.
 
@@ -15,26 +15,54 @@
 The full product is split into independent vertical slices:
 
 1. Hermes and MCP connectivity
-2. Cognitive Kernel plus Idea Pack
-3. Health and plan tracking
-4. Paper ingestion and research workflows
-5. Proactive jobs and automatic context
-6. Optional paper reading workbench
+2. Cognitive Kernel and storage
+3. Plugin SDK, Registry, and MCP Host
+4. Official Idea and Health Packs in `relink-plugins`
+5. Generic Action and configurable Schedule
+6. Health daily proactive workflow through Hermes Cron
+7. Paper Pack in `relink-plugins`
+8. Proactive jobs for other Packs and automatic context
+9. Optional paper reading workbench
+10. Production deployment
 
 Each slice must be usable and testable before the next slice starts. No Redis, Qdrant, Neo4j, Kafka, MinIO, or separate search engine is required for the first slice.
 
 ## Current Audit Status
 
-2026-08-29 对当前仓库重新核对后，本计划的勾选状态以真实代码和可验证结果为准：
+2026-08-30 对当前仓库重新核对后，本计划的勾选状态以真实代码和可验证结果为准：
 
 - 默认开发环境是 WSL/Linux，项目路径为 `/mnt/d/code/relink`，虚拟环境入口为 `.venv/bin/python` 和 `.venv/bin/relink-mcp`。
 - 当前开发与验证均以 WSL/Linux 为准；安装后命令入口为 `.venv/bin/relink`、`.venv/bin/relink-mcp` 和 `.venv/bin/alembic`。
 - `DATABASE_URL` 已连接到本地 PostgreSQL 后，迁移、存储集成测试、MCP stdio 往返和 `python -m relink.cli db check` 均可验证。
 - 已实现 OpenAI-compatible embedding provider、`objects.embedding` 和 `embedding_model`；三项 `EMBEDDING_*` 配置齐全时执行语义检索并和关键词/关系候选合并，未配置时保持关键词检索。
-- Idea 和 Health Domain Pack 均只依赖 `CognitiveKernel`，不再直接调用 Storage；Health 目标使用 Kernel 通用 Goal，领域 profile 保留在 Health 元数据中。
+- 当前 Idea 和 Health 实现已经通过 `CognitiveKernel` 访问存储，但仍在 Core 仓库的 `src/relink/domains` 下；它们必须迁移到独立的 `relink-plugins` 仓库子目录，之后不再作为 Core 内部领域模块保留。
 - Hermes MCP Inspector、Hermes 注册和真实聊天端到端闭环已完成验证。
 - Health Task 闭环已实现：通用 Kernel 支持任务创建、查询和状态更新，Hermes 可将健康分析建议显式转换为 Goal 关联任务。
-- Paper Pack、Cron/Proactive、Automatic Context、Production Deployment 均未开始。
+- Plugin SDK、Plugin Registry、Pack 启用状态和动态 MCP 工具注册尚未实现。
+- Action 执行层、数据驱动 Schedule 和 Health 主动工作流尚未实现。
+- Paper Pack、Automatic Context、Production Deployment 均未开始。
+
+## Current Plan Contract
+
+本计划后续实现必须遵循以下约束：
+
+- `relink` Core 仓库只包含 Kernel、Storage、Plugin SDK、Plugin Registry、
+  MCP Host、Action 和 Schedule 等通用能力。
+- 官方插件统一维护在独立的 `relink-plugins` Git 仓库中。
+- `relink-plugins/packs/<pack_id>` 是独立 Python 包，拥有自己的
+  `pyproject.toml`、entry point、依赖和测试。
+- 用户只安装 Core，再按需从 Git URL 和 `subdirectory` 安装具体 Pack。
+- 本地开发使用 side-by-side checkout + editable install，不把 Pack 复制进
+  Core 仓库。
+- Idea 和 Health 必须按插件迁移，不能先做一套 Core 内置 Pack 再保留兼容路径。
+- Core 通过 `relink.packs` entry points 发现插件，并根据启用状态注册 MCP
+  工具；Core 不得静态 import 具体 Pack。
+- Pack 只能通过 Plugin SDK / Kernel API 访问 Core，不能直接依赖 Storage
+  Model、Repository 实现或 MCP Server 私有状态。
+- 插件安装、启用、禁用和升级在 MCP 进程重启后生效，第一阶段不做运行时热加载。
+- Hermes Cron 负责触发和投递；Relink 负责 Schedule 判断、Action 持久化、
+  去重、冷却、安静时段和消息内容。
+- 自动上下文注入在主动工作流完成并经过召回评估后再考虑。
 
 ## Required Pre-Deployment Components
 
@@ -72,7 +100,7 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 **Files:**
 - No repository files
 
-- [ ] **Step 1: Verify the Hermes installation**
+- [x] **Step 1: Verify the Hermes installation**
 
 Run:
 
@@ -83,7 +111,7 @@ hermes setup
 
 Expected: Hermes prints a version and starts the model setup flow if no provider is configured.
 
-- [ ] **Step 2: Run one normal chat**
+- [x] **Step 2: Run one normal chat**
 
 Run:
 
@@ -95,7 +123,7 @@ Send one message and verify a complete model response, then exit.
 
 Expected: A normal response completes before any gateway, MCP, or cron debugging begins.
 
-- [ ] **Step 3: Verify the gateway channel**
+- [x] **Step 3: Verify the gateway channel**
 
 Run:
 
@@ -107,7 +135,7 @@ Configure the first target chat platform and send a test message through it.
 
 Expected: The same Hermes profile receives and sends a message through the chosen platform.
 
-- [ ] **Step 4: Record Hermes home and configuration paths**
+- [x] **Step 4: Record Hermes home and configuration paths**
 
 Run:
 
@@ -118,7 +146,7 @@ Get-Command hermes
 
 Record the actual `config.yaml`, profile, and data directory used by the installation. Do not assume native Windows and WSL2 share the same Hermes data directory.
 
-- [ ] **Step 5: Verify built-in capabilities**
+- [x] **Step 5: Verify built-in capabilities**
 
 Verify the following from a chat session:
 
@@ -138,7 +166,7 @@ Expected: The capabilities that Relink will reuse are working before custom code
 - Create: `.env.example`
 - Create: `docs/operations/local-development.md`
 
-- [ ] **Step 1: Define the local PostgreSQL service**
+- [x] **Step 1: Define the local PostgreSQL service**
 
 Use the official pgvector PostgreSQL image with a named volume. The first database is named `relink`.
 
@@ -151,7 +179,7 @@ POSTGRES_PASSWORD=<local-only-password>
 DATABASE_URL=postgresql+psycopg://relink:<password>@localhost:5432/relink
 ```
 
-- [ ] **Step 2: Add a health check**
+- [x] **Step 2: Add a health check**
 
 The Compose service must run:
 
@@ -161,7 +189,7 @@ pg_isready -U relink -d relink
 
 Expected: Relink starts only after PostgreSQL reports ready.
 
-- [ ] **Step 3: Start PostgreSQL**
+- [x] **Step 3: Start PostgreSQL**
 
 Run:
 
@@ -176,7 +204,7 @@ Expected: The PostgreSQL container is healthy.
 
 The migration enables the `vector` extension. Semantic retrieval is used only when `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, and `EMBEDDING_MODEL` are all configured.
 
-- [ ] **Step 5: Verify the connection**
+- [x] **Step 5: Verify the connection**
 
 Run the project's database health command after it exists:
 
@@ -199,7 +227,7 @@ Expected: The command prints the database version and confirms that all required
 - Create: `src/relink/cli.py`
 - Create: `tests/test_settings.py`
 
-- [ ] **Step 1: Create a `uv` project**
+- [x] **Step 1: Create a `uv` project**
 
 Run:
 
@@ -209,7 +237,7 @@ uv init --lib
 
 Keep the package import path as `relink`.
 
-- [ ] **Step 2: Add dependencies**
+- [x] **Step 2: Add dependencies**
 
 Add:
 
@@ -225,7 +253,7 @@ pytest-asyncio
 
 The MCP SDK major version must be selected after testing against the installed Hermes MCP client and then locked in `uv.lock`. Do not use an unbounded latest dependency.
 
-- [ ] **Step 3: Define settings**
+- [x] **Step 3: Define settings**
 
 The settings object reads:
 
@@ -240,11 +268,11 @@ RELINK_TIMEZONE
 
 The settings object must fail at startup when `DATABASE_URL` is absent or only part of the embedding configuration group is present.
 
-- [ ] **Step 4: Add the settings test**
+- [x] **Step 4: Add the settings test**
 
 Test that missing required settings fail and valid environment variables produce a typed settings object.
 
-- [ ] **Step 5: Verify the runtime**
+- [x] **Step 5: Verify the runtime**
 
 Run:
 
@@ -514,17 +542,60 @@ Use the chat channel to perform:
 
 Expected: Hermes calls the MCP tools, Relink persists data, and the final reply includes references to stored sources.
 
-## Idea Pack
+## Plugin System and Official Packs
 
-### Task 7: Implement the First Complete Domain Pack
+### Task 6A: Introduce the Plugin SDK, Registry, and MCP Host
 
 **Files:**
-- Create: `src/relink/domains/ideas/models.py`
-- Create: `src/relink/domains/ideas/policy.py`
-- Create: `src/relink/domains/ideas/workflows.py`
-- Create: `src/relink/domains/ideas/tools.py`
-- Create: `tests/unit/domains/test_ideas.py`
-- Create: `tests/integration/test_idea_flow.py`
+- Create: `src/relink/plugins/protocol.py`
+- Create: `src/relink/plugins/registry.py`
+- Create: `src/relink/plugins/host.py`
+- Create: `tests/unit/plugins/test_registry.py`
+- Modify: `src/relink/mcp_server.py`
+- Modify: `src/relink/runtime.py`
+
+- [ ] **Step 1: Define the public Pack protocol**
+
+Define `PackManifest`, `PackContext`, and the plugin factory contract. The public
+context may expose Kernel and future Action/Schedule services, but must not expose
+SQLAlchemy models or private MCP server state.
+
+- [ ] **Step 2: Discover installed Packs through entry points**
+
+Load the `relink.packs` entry-point group. A broken or incompatible Pack must
+produce a readable error and must not prevent Core health checks from starting.
+
+- [ ] **Step 3: Add Pack enablement state**
+
+Persist installed source, package version, source revision, enabled state, and
+configuration in Core-owned storage. Installation itself is performed by the
+environment/CLI, while enablement is controlled by Relink.
+
+- [ ] **Step 4: Register tools only for enabled Packs**
+
+The MCP Host loads enabled Packs before the MCP transport starts. The first
+implementation takes effect after process restart; no runtime hot reload is
+required.
+
+- [ ] **Step 5: Test the empty-Core and plugin-loaded modes**
+
+Core must start with zero Packs. A separately installed test Pack must be
+discoverable, enableable, and able to register one MCP tool without direct
+Storage access.
+
+### Task 7: Migrate the Idea Pack to the Official Plugin Repository
+
+**Repository:** `relink-plugins`
+
+**Files:**
+- Create: `packs/ideas/pyproject.toml`
+- Move: `src/relink/domains/ideas/*` to `relink-plugins/packs/ideas`
+- Move: Idea unit and integration tests to the plugin repository
+- Modify: Core plugin registration tests
+
+The checked steps below describe the completed legacy Idea implementation.
+They are preserved as historical behavior requirements; the migration steps
+below are the remaining work.
 
 - [x] **Step 1: Define idea types**
 
@@ -577,19 +648,26 @@ Expected: A stored idea can be recalled, related, analyzed, and traced to eviden
 
 Current status: PostgreSQL-backed Idea tests and the Hermes Idea flow have been verified successfully.
 
+Migration requirements:
+
+- [ ] **Step 6: Add the Idea Pack manifest and entry point**
+- [ ] **Step 7: Replace direct Core imports with Plugin SDK imports**
+- [ ] **Step 8: Install the Pack locally in editable mode and verify MCP tools**
+- [ ] **Step 9: Remove the legacy `src/relink/domains/ideas` implementation from Core**
+
 ## Health and Planning Pack
 
-### Task 8: Add Goals, Plans, Daily Logs, and Tasks
+### Task 8: Migrate the Health Pack to the Official Plugin Repository
+
+**Repository:** `relink-plugins`
 
 **Files:**
-- Create: `src/relink/domains/health/models.py`
-- Create: `src/relink/domains/health/policy.py`
-- Create: `src/relink/domains/health/workflows.py`
-- Create: `src/relink/domains/health/tools.py`
-- Create: `tests/unit/domains/test_health.py`
-- Create: `tests/integration/test_health_flow.py`
+- Create: `packs/health/pyproject.toml`
+- Move: `src/relink/domains/health/*` to `relink-plugins/packs/health`
+- Move: Health unit and integration tests to the plugin repository
+- Modify: Core plugin registration tests
 
-- [ ] **Step 1: Define health objects**
+- [x] **Step 1: Define the Health domain mapping**
 
 Use:
 
@@ -601,7 +679,11 @@ exercise_log
 health_analysis
 ```
 
-Current status: `meal_log`, `exercise_log`, and `health_log` are stored as cognitive objects. Health goals are stored directly in the `goals` table, not as `objects.kind = health_goal`; `health_analysis` is stored in `analyses`, not as a source-linked cognitive object.
+Current status: `meal_log`, `exercise_log`, and `health_log` are stored as
+cognitive objects. Health goals are stored through the generic Goal API, not as
+`objects.kind = health_goal`; `health_analysis` is stored through the generic
+Analysis API, not as a source-linked cognitive object. This mapping is the
+required behavior for the plugin migration.
 
 - [x] **Step 2: Define required user profile inputs**
 
@@ -650,6 +732,13 @@ Expected: A goal can receive daily logs and produce a reproducible analysis.
 
 Current status: PostgreSQL-backed Health tests and the Hermes Health flow have been verified successfully.
 
+Migration requirements:
+
+- [ ] **Step 7: Add the Health Pack manifest and entry point**
+- [ ] **Step 8: Replace direct Core imports with Plugin SDK imports**
+- [ ] **Step 9: Install the Pack locally in editable mode and verify MCP tools**
+- [ ] **Step 10: Remove the legacy `src/relink/domains/health` implementation from Core**
+
 ### Task 8A: Add reusable Goal-linked task tools
 
 The Cognitive Kernel exposes generic task creation, listing, and updates through
@@ -659,18 +748,105 @@ implicit duplicates when a health check is repeated.
 
 Current status: Task unit, PostgreSQL integration, runtime wiring, MCP delegation, MCP stdio round-trip, and the complete configured PostgreSQL test suite have been verified successfully (`73 passed`).
 
-## Paper Pack
+## Action and Schedule
 
-### Task 9: Ingest Papers and Build Research Objects
+### Task 9: Add Generic Action and Configurable Schedule Infrastructure
 
 **Files:**
-- Create: `src/relink/domains/papers/models.py`
-- Create: `src/relink/domains/papers/ingestion.py`
-- Create: `src/relink/domains/papers/retrieval.py`
-- Create: `src/relink/domains/papers/workflows.py`
-- Create: `src/relink/domains/papers/tools.py`
-- Create: `tests/unit/domains/test_papers.py`
-- Create: `tests/integration/test_paper_flow.py`
+- Modify: `src/relink/kernel/models.py`
+- Modify: `src/relink/kernel/ports.py`
+- Modify: `src/relink/kernel/services.py`
+- Modify: `src/relink/storage/models.py`
+- Modify: `src/relink/storage/repositories.py`
+- Create: `migrations/versions/0004_add_action_metadata_and_schedules.py`
+- Create: `tests/unit/kernel/test_actions.py`
+- Create: `tests/unit/kernel/test_schedules.py`
+- Create: `tests/test_actions.py`
+- Create: `tests/test_schedules.py`
+
+- [ ] **Step 1: Define Action records and repository operations**
+
+Extend the existing `actions` table rather than creating a second Action table.
+Support pending, delivered, suppressed, and failed states, with payload,
+`pack_id`, `workflow_id`, `dedup_key`, schedule time, execution time, and
+failure reason. Repeated creation with the same subject and deduplication key
+must be idempotent.
+
+- [ ] **Step 2: Define Schedule records and repository operations**
+
+Store subject, Pack, workflow, enabled state, timezone, schedule rule, quiet
+hours, cooldown, and configuration. Do not hard-code a Health schedule in Core.
+
+- [ ] **Step 3: Add Kernel services and validation**
+
+Expose generic creation, due-schedule lookup, suppression, delivery/failure
+updates, and configuration updates through ports. The Kernel records Action
+state and applies policies; Hermes remains responsible for Cron triggering and
+message delivery.
+
+- [ ] **Step 4: Add focused persistence and policy tests**
+
+Cover idempotency, cooldown, quiet hours, subject isolation, disabled schedules,
+and readable failure states.
+
+## Proactive and Automatic Context
+
+### Task 11: Implement the Health Daily Proactive Workflow
+
+**Repository:** `relink-plugins`
+
+**Files:**
+- Create: `packs/health/src/relink_pack_health/proactive.py`
+- Create: `packs/health/src/relink_pack_health/schedules.py`
+- Create: `packs/health/tests/test_proactive.py`
+- Create: `docs/operations/cron.md`
+
+- [ ] **Step 1: Define candidate generation**
+
+The first workflow generates candidates only from the existing Health daily
+check:
+
+```text
+nutrition gaps
+```
+
+- [ ] **Step 2: Apply interruption policy**
+
+Before sending, apply:
+
+```text
+importance threshold
+deduplication
+cooldown
+quiet hours
+user preference
+```
+
+- [ ] **Step 3: Register Hermes Cron jobs**
+
+Register a user-configurable Health daily review job through Hermes Cron. The
+schedule, timezone, quiet hours, and cooldown come from the Core Schedule record;
+the job is not hard-coded to a fixed clock time. Hermes invokes the enabled
+Health Pack workflow through MCP and delivers the returned message.
+
+- [ ] **Step 4: Test delivery**
+
+Run a test job manually through Hermes and verify the output reaches the configured chat platform. The workflow must be exercised through the installed Health Pack, not through a Core health module.
+
+- [ ] **Step 5: Add no-agent jobs only for deterministic tasks**
+
+Use no-agent mode only for deterministic scripts such as database backup checks. LLM-based reflection and recommendation remain Agent sessions.
+
+## Paper Pack
+
+### Task 12: Build the Paper Pack in the Official Plugin Repository
+
+**Repository:** `relink-plugins`
+
+**Files:**
+- Create: `packs/paper/pyproject.toml`
+- Create: `packs/paper/src/relink_pack_paper/`
+- Create: `packs/paper/tests/`
 - Create: `docs/operations/papers.md`
 
 - [ ] **Step 1: Define paper objects**
@@ -720,58 +896,14 @@ The workflow must assemble selected papers, retrieve relevant sections, produce 
 Run:
 
 ```powershell
-uv run pytest tests/unit/domains/test_papers.py tests/integration/test_paper_flow.py -q
+uv run pytest packs/paper/tests -q
 ```
 
 Expected: A PDF can be ingested, searched, summarized, and included in a traceable review collection.
 
-## Proactive and Automatic Context
+## Automatic Context
 
-### Task 10: Add Hermes Cron Workflows
-
-**Files:**
-- Create: `src/relink/workflows/proactive.py`
-- Create: `src/relink/workflows/policies.py`
-- Create: `tests/unit/workflows/test_proactive.py`
-- Create: `docs/operations/cron.md`
-
-- [ ] **Step 1: Define candidate generation**
-
-Generate candidates from:
-
-```text
-overdue goals
-unfinished tasks
-newly related ideas
-nutrition gaps
-new paper matches
-```
-
-- [ ] **Step 2: Apply interruption policy**
-
-Before sending, apply:
-
-```text
-importance threshold
-deduplication
-cooldown
-quiet hours
-user preference
-```
-
-- [ ] **Step 3: Register Hermes Cron jobs**
-
-Create one daily review job and one weekly paper recommendation job. The job prompt must be self-contained and query Relink through MCP.
-
-- [ ] **Step 4: Test delivery**
-
-Run a test job manually through Hermes and verify the output reaches the configured chat platform.
-
-- [ ] **Step 5: Add no-agent jobs only for deterministic tasks**
-
-Use no-agent mode only for deterministic scripts such as database backup checks. LLM-based reflection and recommendation remain Agent sessions.
-
-### Task 11: Add Automatic Context Only After Evaluation
+### Task 13: Add Automatic Context Only After Evaluation
 
 **Files:**
 - Create: `src/relink/integrations/hermes_memory.py`
@@ -802,7 +934,7 @@ Keep the adapter only if recall improves without unacceptable irrelevant context
 
 ## Optional Paper Workbench
 
-### Task 12: Build the Paper UI After Chat Workflows Work
+### Task 14: Build the Paper UI After Chat Workflows Work
 
 **Files:**
 - Create: `paper-workbench/`
@@ -822,7 +954,7 @@ A note created in the workbench must be searchable from Hermes chat, and a paper
 
 ## Production Deployment
 
-### Task 13: Package the Services
+### Task 15: Package the Services
 
 **Files:**
 - Create: `Dockerfile`
