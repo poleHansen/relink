@@ -2,7 +2,7 @@
 
 基于 Hermes 的个人认知基础设施。
 
-Relink 通过 Cognitive Kernel、Domain Packs 和 Integration Adapters，为个人想法、计划、健康、论文以及未来领域提供可扩展的记忆、分析和主动行动能力。
+Relink 通过 Cognitive Kernel、Packs 和 Integration Adapters，为个人想法、计划、健康、论文以及未来领域提供可扩展的记忆、分析和主动行动能力。
 
 项目架构与开发边界见 [docs/architecture.md](docs/architecture.md)。
 
@@ -10,7 +10,7 @@ Relink 通过 Cognitive Kernel、Domain Packs 和 Integration Adapters，为个�
 
 Relink 当前作为本地 MCP Server 被 Hermes 调用，不提供独立聊天 Web UI。
 
-当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、想法分析记录、健康目标、健康日志记录和 Goal 关联任务。当前 Idea 和 Health 代码仍位于 Core 仓库中，下一阶段会迁移到独立的 `relink-plugins` 官方插件仓库；插件加载、按需安装/启用、论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
+当前版本是本地 MVP：已支持显式保存、关键词与可选语义检索、对象关联、Goal 关联任务，以及通过独立 Pack 加载的想法和健康工作流。Idea Pack 与 Health Pack 均位于 `relink-plugins` 官方插件仓库，并按启用状态加载。论文工作流、主动提醒、自动上下文注入和生产部署还没有实现。
 
 使用前需要准备：
 
@@ -121,9 +121,9 @@ hermes mcp list
 hermes mcp test relink-cognitive
 ```
 
-通过验证后，Hermes 就可以调用 Relink 的认知保存、搜索、想法分析、目标和健康记录等工具。
+通过验证后，Hermes 就可以调用 Relink 的认知保存、搜索和任务工具。安装并启用对应 Pack 后，才会出现想法和健康领域工具。
 
-健康任务流程由 Hermes 显式串联：先调用 `health_check` 获取 `next_actions`，再调用
+安装并启用 Health Pack 后，健康任务流程由 Hermes 显式串联：先调用 `health_check` 获取 `next_actions`，再调用
 `task_create` 创建关联健康目标的任务，最后使用 `task_update` 更新状态或使用
 `task_list` 查询任务。`health_check` 不会自动创建任务，因此重复检查不会隐式产生重复任务。
 
@@ -133,19 +133,27 @@ hermes mcp test relink-cognitive
 
 ## 当前工具
 
+Core 默认工具：
+
 - `service_health_check`
 - `current_time`
 - `cognitive_capture`
 - `cognitive_search`
 - `cognitive_related`
 - `cognitive_get`
+- `task_create`
+- `task_list`
+- `task_update`
+
+安装并启用 `relink-pack-ideas` 后新增：
+
 - `idea_capture`
 - `idea_feasibility`
 - `idea_related`
+
+安装并启用 `relink-pack-health` 后新增：
+
 - `goal_create`
 - `goal_update`
 - `health_log`
 - `health_check`
-- `task_create`
-- `task_list`
-- `task_update`

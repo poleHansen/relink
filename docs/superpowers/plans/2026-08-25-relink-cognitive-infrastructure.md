@@ -35,11 +35,12 @@ Each slice must be usable and testable before the next slice starts. No Redis, Q
 - 当前开发与验证均以 WSL/Linux 为准；安装后命令入口为 `.venv/bin/relink`、`.venv/bin/relink-mcp` 和 `.venv/bin/alembic`。
 - `DATABASE_URL` 已连接到本地 PostgreSQL 后，迁移、存储集成测试、MCP stdio 往返和 `python -m relink.cli db check` 均可验证。
 - 已实现 OpenAI-compatible embedding provider、`objects.embedding` 和 `embedding_model`；三项 `EMBEDDING_*` 配置齐全时执行语义检索并和关键词/关系候选合并，未配置时保持关键词检索。
-- 当前 Idea 和 Health 实现已经通过 `CognitiveKernel` 访问存储，但仍在 Core 仓库的 `src/relink/domains` 下；它们必须迁移到独立的 `relink-plugins` 仓库子目录，之后不再作为 Core 内部领域模块保留。
+- Idea Pack 和 Health Pack 已迁移到独立的 `relink-plugins/packs/ideas`、
+  `relink-plugins/packs/health` 子包，并通过 `relink.packs` entry point 接入。
 - Hermes MCP Inspector、Hermes 注册和真实聊天端到端闭环已完成验证。
 - Health Task 闭环已实现：通用 Kernel 支持任务创建、查询和状态更新，Hermes 可将健康分析建议显式转换为 Goal 关联任务。
 - Plugin SDK、Plugin Registry、Pack 启用状态和启动期 MCP 工具注册已实现；
-  Idea 和 Health 仍待迁移到 `relink-plugins`。
+  Idea 和 Health 均已按启用状态接入 `relink-plugins`。
 - Action 执行层、数据驱动 Schedule 和 Health 主动工作流尚未实现。
 - Paper Pack、Automatic Context、Production Deployment 均未开始。
 
@@ -657,10 +658,19 @@ Current status: PostgreSQL-backed Idea tests and the Hermes Idea flow have been 
 
 Migration requirements:
 
-- [ ] **Step 6: Add the Idea Pack manifest and entry point**
-- [ ] **Step 7: Replace direct Core imports with Plugin SDK imports**
-- [ ] **Step 8: Install the Pack locally in editable mode and verify MCP tools**
-- [ ] **Step 9: Remove the legacy `src/relink/domains/ideas` implementation from Core**
+- [x] **Step 6: Add the Idea Pack manifest and entry point**
+- [x] **Step 7: Replace direct Core imports with Plugin SDK imports**
+- [x] **Step 8: Install the Pack locally in editable mode and verify MCP tools**
+- [x] **Step 9: Remove the legacy `src/relink/domains/ideas` implementation from Core**
+
+Current status: `relink-pack-ideas` now lives in
+`relink-plugins/packs/ideas`, exposes `ideas = relink_pack_ideas.plugin:create_pack`
+through the `relink.packs` entry-point group, and registers
+`idea_capture`, `idea_feasibility`, and `idea_related` only when the Pack is
+enabled. The local development database has an enabled `ideas` Pack record for
+verification. `relink-pack-ideas` requires `relink>=0.2.0`, the first Core
+version with the Plugin SDK. Verification on the current workspace:
+Core `31 passed`; Idea Pack `5 passed`.
 
 ## Health and Planning Pack
 
@@ -741,10 +751,20 @@ Current status: PostgreSQL-backed Health tests and the Hermes Health flow have b
 
 Migration requirements:
 
-- [ ] **Step 7: Add the Health Pack manifest and entry point**
-- [ ] **Step 8: Replace direct Core imports with Plugin SDK imports**
-- [ ] **Step 9: Install the Pack locally in editable mode and verify MCP tools**
-- [ ] **Step 10: Remove the legacy `src/relink/domains/health` implementation from Core**
+- [x] **Step 7: Add the Health Pack manifest and entry point**
+- [x] **Step 8: Replace direct Core imports with Plugin SDK imports**
+- [x] **Step 9: Install the Pack locally in editable mode and verify MCP tools**
+- [x] **Step 10: Remove the legacy `src/relink/domains/health` implementation from Core**
+
+Current status: `relink-pack-health` now lives in
+`relink-plugins/packs/health`, exposes `health =
+relink_pack_health.plugin:create_pack` through the `relink.packs` entry-point
+group, and registers `goal_create`, `goal_update`, `health_log`, and
+`health_check` only when the Pack is enabled. The Core no longer imports or
+contains the legacy Health domain. Verification on the current workspace:
+Core `28 passed`; Health Pack `5 passed`; configured PostgreSQL MCP flow
+returned `ok` for goal creation, logging, health analysis, goal update, and
+Goal-linked task creation.
 
 ### Task 8A: Add reusable Goal-linked task tools
 

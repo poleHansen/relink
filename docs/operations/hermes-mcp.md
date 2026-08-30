@@ -28,7 +28,7 @@ hermes mcp list
 hermes mcp test relink-cognitive
 ```
 
-当前启用：
+Core 默认启用：
 
 ```text
 service_health_check
@@ -37,16 +37,26 @@ cognitive_capture
 cognitive_search
 cognitive_related
 cognitive_get
+task_create
+task_list
+task_update
+```
+
+安装并启用 `relink-pack-ideas` 后新增：
+
+```text
 idea_capture
 idea_feasibility
 idea_related
+```
+
+安装并启用 `relink-pack-health` 后新增：
+
+```text
 goal_create
 goal_update
 health_log
 health_check
-task_create
-task_list
-task_update
 ```
 
 ## 运行验证
@@ -65,9 +75,9 @@ task_update
 ```text
 Hermes 调用 cognitive_capture 保存原文和来源；
 Hermes 调用 cognitive_search / cognitive_get 返回对象及来源。
-Hermes 先使用自己的 web_search 获取资料，再调用 idea_feasibility
+安装并启用 Idea Pack 后，Hermes 先使用自己的 web_search 获取资料，再调用 idea_feasibility
 保存分析、证据来源和下一步行动。
-Hermes 可调用 goal_create 创建减脂等健康目标，调用 health_log
+安装并启用 Health Pack 后，Hermes 可调用 goal_create 创建减脂等健康目标，调用 health_log
 保存当天饮食或运动记录，再调用 health_check 进行当天营养估算。
 Hermes 可将 health_check 返回的 next_actions 显式传给 task_create，创建关联健康目标的任务，
 再通过 task_update 更新任务状态或通过 task_list 查询任务。health_check 不会自动创建任务。
