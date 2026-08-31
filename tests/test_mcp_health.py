@@ -33,6 +33,21 @@ def test_mcp_server_exposes_health_check_tool():
     ]
 
 
+def test_pack_tools_are_explicitly_distinguished_from_hermes_skills():
+    tools = asyncio.run(server.list_tools())
+    descriptions = {
+        tool.name: tool.description
+        for tool in tools
+        if tool.name in {"pack_list", "pack_install"}
+    }
+
+    assert "official Relink Pack catalog" in descriptions["pack_list"]
+    assert "not Hermes skills" in descriptions["pack_list"]
+    assert "official Relink Pack catalog" in descriptions["pack_install"]
+    assert "not Hermes skills" in descriptions["pack_install"]
+    assert "do not call Hermes skill catalog tools" in server.instructions
+
+
 def test_task_tools_expose_allowed_statuses():
     tools = asyncio.run(server.list_tools())
     create_tool = next(tool for tool in tools if tool.name == "task_create")

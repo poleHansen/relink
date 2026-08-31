@@ -40,7 +40,19 @@ cognitive_get
 task_create
 task_list
 task_update
+pack_list
+pack_install
 ```
+
+### Pack Catalog 与 Hermes Skills 的区别
+
+Relink 的 `pack_list` 只查询官方 `relink-plugins/catalog.toml` 中的 Pack，
+返回每个 Pack 当前是否已安装和启用。Relink 的 `pack_install` 按 `pack_id`
+安装官方 Pack。
+
+这两个工具与 Hermes 自己的 Skill Catalog 无关。用户要求查询或安装 Relink
+Pack 时，应调用 `pack_list` 或 `pack_install`，不要调用 Hermes 的
+`skills_list` 等 Skill 工具。
 
 安装并启用 `relink-pack-ideas` 后新增：
 

@@ -57,6 +57,12 @@ server = MCPServer(
     name="relink-cognitive",
     version="0.1.0",
     description="Relink personal cognitive infrastructure.",
+    instructions=(
+        "When the user asks to list or install Relink Packs or plugins from "
+        "the official relink-plugins catalog, call pack_list or pack_install. "
+        "This is not the Hermes skills catalog; do not call Hermes skill "
+        "catalog tools for these requests."
+    ),
 )
 
 _engine: Engine | None = None
@@ -244,7 +250,11 @@ def _pack_error(summary: str) -> PackListResult:
 
 @server.tool(
     name="pack_list",
-    description="List official Relink Packs and their installation status.",
+    description=(
+        "List the official Relink Pack catalog and each Pack's installed and "
+        "enabled status. This is not Hermes skills; do not use Hermes skill "
+        "catalog tools for this request."
+    ),
     structured_output=True,
 )
 def pack_list() -> PackListResult:
@@ -280,7 +290,11 @@ def pack_list() -> PackListResult:
 
 @server.tool(
     name="pack_install",
-    description="Install and enable one official Relink Pack by pack_id.",
+    description=(
+        "Install and enable one Pack from the official Relink Pack catalog by "
+        "pack_id. This is not Hermes skills; do not use Hermes skill catalog "
+        "tools for this request."
+    ),
     structured_output=True,
 )
 async def pack_install(
